@@ -48,8 +48,14 @@ namespace Morgott.Oracle
     /// </summary>
     public static class EventOutcomeAdapter
     {
+        private const int MaxFollowUpDepth = 2;
+
         /// <summary>Read an engine outcome into a pure DTO. Returns an empty DTO on null/error.</summary>
-        public static EventOutcomeData From(GeoEventChoiceOutcome o, string eventId = null)
+        public static EventOutcomeData From(
+            GeoEventChoiceOutcome o,
+            string eventId = null,
+            bool isMistExploration = false,
+            GeoscapeEventContext eventContext = null)
         {
             var data = new EventOutcomeData();
             if (o == null)
@@ -60,199 +66,12 @@ namespace Morgott.Oracle
             try
             {
                 UIModuleSiteEncounters mod = FindEncounterModule();
-
-                // Resources (rounded int per unit, skip zero/None) — native resource reward line [417].
-                // The game scales the raw def amount before granting it: under TFTV every event-outcome
-                // resource is multiplied by 0.8 * ResourceMultiplierSetting in a GenerateFactionReward
-                // Prefix, then displayed via ResourceUnit.RoundedValue = Mathf.RoundToInt(Value). We mirror
-                // that here so the preview matches the actual reward (e.g. 625 -> 500, 100 -> 80), scaling
-                // the raw float Value and rounding ONCE the same way. Multiplier is 1.0 when TFTV is absent.
-                if (o.Resources != null && o.Resources.Values != null)
+                var visited = new HashSet<string>(StringComparer.Ordinal);
+                if (!string.IsNullOrEmpty(eventId))
                 {
-                    float resourceMultiplier = TftvConfigBridge.EventResourceRewardMultiplier;
-                    foreach (ResourceUnit ru in o.Resources.Values)
-                    {
-                        if (ru.Type == ResourceType.None)
-                        {
-                            continue;
-                        }
-                        int scaled = UnityEngine.Mathf.RoundToInt(ru.Value * resourceMultiplier);
-                        if (scaled != 0)
-                        {
-                            data.Resources.Add(new EventOutcomeData.ResourceEntry(ResourceName(ru.Type), scaled));
-                        }
-                    }
+                    visited.Add(eventId);
                 }
-
-                // Everything below is a complete native reward SENTENCE; it requires the live encounter
-                // module's serialized loc keys. With no module present we cannot source native text, so we
-                // emit nothing rather than fall back to a codename.
-                if ((UnityEngine.Object)(object)mod != (UnityEngine.Object)null)
-                {
-                    // Site reveals — native GenerateSitesRewardStrings [516]. Only type-based, non-haven
-                    // reveals are reproducible from the def (text = GeoSiteType.ToString(), exactly the
-                    // untranslated token the game itself shows, e.g. "Scavenging"); singular/plural and count
-                    // mirror native (SiteRevealed / MultipleSiteRevealed). Tag-based and haven-type reveals
-                    // are skipped (see class remarks).
-                    if (o.RevealSites != null)
-                    {
-                        foreach (OutcomeSiteTag st in o.RevealSites)
-                        {
-                            AddRevealSiteNativeLine(data, mod, st);
-                        }
-                    }
-
-                    // Faction-party diplomacy — native EncounterFactionDiplomacyChangedTextKey [392]. Only
-                    // PartyType==Faction is reproducible (party + target are both defs); site-leader party is
-                    // resolved at apply time and is skipped.
-                    if (o.Diplomacy != null)
-                    {
-                        foreach (OutcomeDiplomacyChange d in o.Diplomacy)
-                        {
-                            AddDiplomacyNativeLine(data, mod, d, eventId);
-                        }
-                    }
-
-                    // Granted items — native item reward line [401]: localized item name + " x " + count.
-                    if (o.Items != null)
-                    {
-                        foreach (ItemUnit iu in o.Items)
-                        {
-                            AddItemNativeLine(data, mod, iu);
-                        }
-                    }
-
-                    // Flat scalar effects — each a full native "lost/gained {0}" sentence from the module's
-                    // own LocalizedTextBind with the magnitude substituted. Field -> key mapping (decompile
-                    // UIModuleSiteEncounters.cs lines in brackets):
-                    //   DamageCurrentSoldiers -> AircraftSoldiersInjuredTextKey [440]
-                    //   DamageAllSoldiers     -> AllSoldierInjuredTextKey       [451]
-                    //   TireCurrentSoldiers   -> AircraftSoldiersTiredTextKey   [446]
-                    //   TireAllSoldiers       -> AllSoldierTiredTextKey         [456]
-                    //   DamageCurrentAircraft -> AircraftDamageTextKey          [434]
-                    //   FactionSkillPoints    -> AddSkillPointsTextKey          [466]
-                    // HavenPopulationChange (generic-haven token) and SDIChange (borrowed SDI keys) are handled
-                    // below in their own helpers, not here, since they are not plain 1-arg int scalars.
-                    AddNativeLine(data, mod.AircraftSoldiersInjuredTextKey, o.DamageCurrentSoldiers);
-                    AddNativeLine(data, mod.AllSoldierInjuredTextKey, o.DamageAllSoldiers);
-                    AddNativeLine(data, mod.AircraftSoldiersTiredTextKey, o.TireCurrentSoldiers);
-                    AddNativeLine(data, mod.AllSoldierTiredTextKey, o.TireAllSoldiers);
-                    AddNativeLine(data, mod.AircraftDamageTextKey, o.DamageCurrentAircraft);
-                    AddNativeLine(data, mod.AddSkillPointsTextKey, o.FactionSkillPoints);
-
-                    // VariablesChange — no native ShowReward branch. Map each hidden story variable to a narrative
-                    // advisor sentence via VariableNarratives (amount tucked into a " (+N)"/" (=N)" suffix, flags
-                    // numberless). Unmapped variables / unhandled directions add no row (logged once). RNG ranges
-                    // render [Min..Max], NEVER a fabricated single roll (RangeDataInt is rolled at apply time).
-                    if (o.VariablesChange != null)
-                    {
-                        foreach (OutcomeVariableChange vc in o.VariablesChange)
-                        {
-                            AddVariableChangeLine(data, vc);
-                        }
-                    }
-
-                    // GiveResearches — list of research id strings; no native branch. Resolve each id to its
-                    // ResearchDef display name and author "Research: <name>, <name>". Ids that don't resolve
-                    // are dropped (never shown as a raw codename).
-                    if (o.GiveResearches != null && o.GiveResearches.Count > 0)
-                    {
-                        AddResearchNamesLine(data, o.GiveResearches);
-                    }
-
-                    // GivePhoenixpediaEntries — list of GeoPhoenixpediaEntryDef; no native branch. Author
-                    // "Phoenixpedia: <title>, <title>" from each entry's localized Entry.Title.
-                    if (o.GivePhoenixpediaEntries != null && o.GivePhoenixpediaEntries.Count > 0)
-                    {
-                        AddPhoenixpediaNamesLine(data, o.GivePhoenixpediaEntries);
-                    }
-
-                    // StartMission — OutcomeStartMission; no native branch. Author "Mission: <type>" using the
-                    // mission-type def name (a def-derived token, not a live mission instance name).
-                    if (o.StartMission != null)
-                    {
-                        AddMissionLine(data, o.StartMission);
-                    }
-
-                    // Follow-up event chain — TriggerEncounterID (string) + SetEvents[].EventID (string).
-                    // No native branch. Resolve each id to its GeoscapeEventDef and author "Leads to: <title>,
-                    // <title>" from the localized GeoscapeEventData.Title; ids with no def / empty title are
-                    // hidden + logged once (never a raw internal id in the UI).
-                    AddFollowUpEventsLine(data, o.TriggerEncounterID, o.SetEvents);
-
-                    // SDIChange — int. Native SDIIncreaseTextKey/SDIDecreaseTextKey exist but ShowReward
-                    // never renders them; we BORROW them (resolved design): pick by sign, substitute the
-                    // absolute value. No row when the change is 0 or the chosen key is missing.
-                    AddSdiLine(data, mod, o.SDIChange);
-
-                    // GameOverVictoryFaction — GeoFactionDef; means "win the game". Author "Victory for
-                    // <faction>" using the same GeoFactionViewDef.Name source the diplomacy lines use.
-                    if ((UnityEngine.Object)(object)o.GameOverVictoryFaction != (UnityEngine.Object)null)
-                    {
-                        AddVictoryLine(data, o.GameOverVictoryFaction);
-                    }
-
-                    // DamageZones — List<OutcomeDamageZone> { ZoneKeyword(string), DamagePercentage(int) }.
-                    // The native HavenZoneDamageTextKey needs a live zone's absolute HP; the def carries only
-                    // a percentage, so we AUTHOR "<pct>% damage to <zoneKeyword>" (a % is the only def-true
-                    // figure). No absolute HP (resolved at apply time) is shown.
-                    if (o.DamageZones != null)
-                    {
-                        foreach (OutcomeDamageZone dz in o.DamageZones)
-                        {
-                            AddZoneDamageLine(data, dz);
-                        }
-                    }
-
-                    // Units + CustomCharacters — List<TacCharacterDef>; recruited soldiers. Live name is
-                    // apply-time, so substitute a def-derived token (count + class/template display) into the
-                    // native RecruitSingleSoldierTextKey ({0}=name). Resolved design: count + class, no name.
-                    AddRecruitLines(data, mod, o.Units);
-                    AddRecruitLines(data, mod, o.CustomCharacters);
-
-                    // SetMaxDiplomacyStates — List<OutcomeMaxDiplomacyStateChange>; native
-                    // NewDiplomaticStateTextKey ({0}=faction name). Read the entry's faction def. NOTE: the
-                    // decompiled struct names the GeoFactionDef member "FacionDef" (engine typo), not "Faction".
-                    if (o.SetMaxDiplomacyStates != null)
-                    {
-                        foreach (OutcomeMaxDiplomacyStateChange ms in o.SetMaxDiplomacyStates)
-                        {
-                            AddFactionKeyLine(data, mod.NewDiplomaticStateTextKey, ms.FacionDef);
-                        }
-                    }
-
-                    // SetDiplomaticObjectives — List<OutcomeSetDiplomaticObjective>; native
-                    // NewDiplomaticObjectiveTextKey ({0}=faction name). The GeoFactionDef member is
-                    // "WithFaction" (confirmed at the decompiled struct), not "Faction".
-                    if (o.SetDiplomaticObjectives != null)
-                    {
-                        foreach (OutcomeSetDiplomaticObjective dobj in o.SetDiplomaticObjectives)
-                        {
-                            AddFactionKeyLine(data, mod.NewDiplomaticObjectiveTextKey, dobj.WithFaction);
-                        }
-                    }
-
-                    // ConvertSiteToPhoenixBase — bool. Native NewPhoenixBaseTextKey ({0}=live base site name).
-                    // The site is apply-time; substitute a generic authored token.
-                    if (o.ConvertSiteToPhoenixBase)
-                    {
-                        AddConvertBaseLine(data, mod);
-                    }
-
-                    // HavenPopulationChange — int. Native HavenPopulationChangeTextKey ({0}=live haven name,
-                    // {1}=int delta). Haven is apply-time; substitute a generic haven token + the signed delta.
-                    if (o.HavenPopulationChange != 0)
-                    {
-                        AddHavenPopulationLine(data, mod, o.HavenPopulationChange);
-                    }
-
-                    // SpawnAlienHavenAttacksNearPalace — int (count). Native MultipleHavensAttackedTextKey
-                    // takes ZERO placeholders (a plain .Localize() presence line). Emit it when count > 0.
-                    if (o.SpawnAlienHavenAttacksNearPalace > 0)
-                    {
-                        AddHavenAttacksLine(data, mod);
-                    }
-                }
+                AppendOutcome(data, mod, o, eventId, isMistExploration, eventContext, visited, MaxFollowUpDepth);
             }
             catch (Exception ex)
             {
@@ -260,6 +79,265 @@ namespace Morgott.Oracle
             }
 
             return data;
+        }
+
+        private static void AppendOutcome(
+            EventOutcomeData data,
+            UIModuleSiteEncounters mod,
+            GeoEventChoiceOutcome o,
+            string eventId,
+            bool isMistExploration,
+            GeoscapeEventContext eventContext,
+            HashSet<string> visited,
+            int remainingDepth)
+        {
+            // Resources (rounded int per unit, skip zero/None) — native resource reward line [417].
+            // The game scales the raw def amount before granting it: under TFTV every event-outcome
+            // resource is multiplied by 0.8f then by ResourceMultiplierSetting in a GenerateFactionReward
+            // Prefix, then VO#31 scales positive Mist exploration rewards by 1.5f in Postfix, then
+            // displayed via ResourceUnit.RoundedValue = Mathf.RoundToInt(Value). Multipliers are 1.0
+            // when TFTV is absent.
+            if (o.Resources != null && o.Resources.Values != null)
+            {
+                float baseMultiplier = TftvConfigBridge.EventBaseResourceRewardMultiplier;
+                float settingMultiplier = TftvConfigBridge.EventResourceSettingMultiplier;
+                float mistBonus = isMistExploration ? TftvConfigBridge.MistExplorationResourceBonusMultiplier : 1f;
+                foreach (ResourceUnit ru in o.Resources.Values)
+                {
+                    if (ru.Type == ResourceType.None)
+                    {
+                        continue;
+                    }
+                    int scaled = EventDiplomacyMath.ScaleResource(ru.Value, baseMultiplier, settingMultiplier, mistBonus);
+                    if (scaled != 0)
+                    {
+                        data.Resources.Add(new EventOutcomeData.ResourceEntry(ResourceName(ru.Type), scaled));
+                    }
+                }
+            }
+
+            // Everything below is a complete native reward SENTENCE; it requires the live encounter
+            // module's serialized loc keys. With no module present we cannot source native text, so we
+            // emit nothing rather than fall back to a codename.
+            if ((UnityEngine.Object)(object)mod != (UnityEngine.Object)null)
+            {
+                // Site reveals — native GenerateSitesRewardStrings [516]. Only type-based, non-haven
+                // reveals are reproducible from the def (text = GeoSiteType.ToString(), exactly the
+                // untranslated token the game itself shows, e.g. "Scavenging"); singular/plural and count
+                // mirror native (SiteRevealed / MultipleSiteRevealed). Tag-based and haven-type reveals
+                // are skipped (see class remarks).
+                if (o.RevealSites != null)
+                {
+                    foreach (OutcomeSiteTag st in o.RevealSites)
+                    {
+                        AddRevealSiteNativeLine(data, mod, st);
+                    }
+                }
+
+                // Faction-party diplomacy — native EncounterFactionDiplomacyChangedTextKey [392]. Only
+                // PartyType==Faction is reproducible (party + target are both defs); site-leader party is
+                // resolved at apply time and is skipped.
+                if (o.Diplomacy != null)
+                {
+                    foreach (OutcomeDiplomacyChange d in o.Diplomacy)
+                    {
+                        AddDiplomacyNativeLine(data, mod, d, eventId);
+                    }
+                }
+
+                // Granted items — native item reward line [401]: localized item name + " x " + count.
+                if (o.Items != null)
+                {
+                    foreach (ItemUnit iu in o.Items)
+                    {
+                        AddItemNativeLine(data, mod, iu);
+                    }
+                }
+
+                // Flat scalar effects — each a full native "lost/gained {0}" sentence from the module's
+                // own LocalizedTextBind with the magnitude substituted. Field -> key mapping (decompile
+                // UIModuleSiteEncounters.cs lines in brackets):
+                //   DamageCurrentSoldiers -> AircraftSoldiersInjuredTextKey [440]
+                //   DamageAllSoldiers     -> AllSoldierInjuredTextKey       [451]
+                //   TireCurrentSoldiers   -> AircraftSoldiersTiredTextKey   [446]
+                //   TireAllSoldiers       -> AllSoldierTiredTextKey         [456]
+                //   DamageCurrentAircraft -> AircraftDamageTextKey          [434]
+                //   FactionSkillPoints    -> AddSkillPointsTextKey          [466]
+                // HavenPopulationChange (generic-haven token) and SDIChange (borrowed SDI keys) are handled
+                // below in their own helpers, not here, since they are not plain 1-arg int scalars.
+                AddNativeLine(data, mod.AircraftSoldiersInjuredTextKey, o.DamageCurrentSoldiers);
+                AddNativeLine(data, mod.AllSoldierInjuredTextKey, o.DamageAllSoldiers);
+                AddNativeLine(data, mod.AircraftSoldiersTiredTextKey, o.TireCurrentSoldiers);
+                AddNativeLine(data, mod.AllSoldierTiredTextKey, o.TireAllSoldiers);
+                AddNativeLine(data, mod.AircraftDamageTextKey, o.DamageCurrentAircraft);
+                AddNativeLine(data, mod.AddSkillPointsTextKey, o.FactionSkillPoints);
+
+                // VariablesChange — no native ShowReward branch. Map each hidden story variable to a narrative
+                // advisor sentence via VariableNarratives (amount tucked into a " (+N)"/" (=N)" suffix, flags
+                // numberless). Unmapped variables / unhandled directions add no row (logged once). RNG ranges
+                // render [Min..Max], NEVER a fabricated single roll (RangeDataInt is rolled at apply time).
+                if (o.VariablesChange != null)
+                {
+                    foreach (OutcomeVariableChange vc in o.VariablesChange)
+                    {
+                        AddVariableChangeLine(data, vc);
+                    }
+                }
+
+                // GiveResearches — list of research id strings; no native branch. Resolve each id to its
+                // ResearchDef display name and author "Research: <name>, <name>". Ids that don't resolve
+                // are dropped (never shown as a raw codename).
+                if (o.GiveResearches != null && o.GiveResearches.Count > 0)
+                {
+                    AddResearchNamesLine(data, o.GiveResearches);
+                }
+
+                // GivePhoenixpediaEntries — list of GeoPhoenixpediaEntryDef; no native branch. Author
+                // "Phoenixpedia: <title>, <title>" from each entry's localized Entry.Title.
+                if (o.GivePhoenixpediaEntries != null && o.GivePhoenixpediaEntries.Count > 0)
+                {
+                    AddPhoenixpediaNamesLine(data, o.GivePhoenixpediaEntries);
+                }
+
+                // StartMission — OutcomeStartMission; no native branch. Author "Mission: <type>" using the
+                // mission-type def name (a def-derived token, not a live mission instance name).
+                if (o.StartMission != null)
+                {
+                    AddMissionLine(data, o.StartMission);
+                }
+
+                // Follow-up event chain — TriggerEncounterID (string) + SetEvents[].EventID (string).
+                // No native branch. Resolve each id to its GeoscapeEventDef and author "Leads to: <title>,
+                // <title>" from the localized GeoscapeEventData.Title; ids with no def / empty title are
+                // hidden + logged once (never a raw internal id in the UI).
+                AddFollowUpEventsLine(data, o.TriggerEncounterID, o.SetEvents);
+
+                // SDIChange — int. Native SDIIncreaseTextKey/SDIDecreaseTextKey exist but ShowReward
+                // never renders them; we BORROW them (resolved design): pick by sign, substitute the
+                // absolute value. No row when the change is 0 or the chosen key is missing.
+                AddSdiLine(data, mod, o.SDIChange);
+
+                // GameOverVictoryFaction — GeoFactionDef; means "win the game". Author "Victory for
+                // <faction>" using the same GeoFactionViewDef.Name source the diplomacy lines use.
+                if ((UnityEngine.Object)(object)o.GameOverVictoryFaction != (UnityEngine.Object)null)
+                {
+                    AddVictoryLine(data, o.GameOverVictoryFaction);
+                }
+
+                // DamageZones — List<OutcomeDamageZone> { ZoneKeyword(string), DamagePercentage(int) }.
+                // The native HavenZoneDamageTextKey needs a live zone's absolute HP; the def carries only
+                // a percentage, so we AUTHOR "<pct>% damage to <zoneKeyword>" (a % is the only def-true
+                // figure). No absolute HP (resolved at apply time) is shown.
+                if (o.DamageZones != null)
+                {
+                    foreach (OutcomeDamageZone dz in o.DamageZones)
+                    {
+                        AddZoneDamageLine(data, dz);
+                    }
+                }
+
+                // Units + CustomCharacters — List<TacCharacterDef>; recruited soldiers. Live name is
+                // apply-time, so substitute a def-derived token (count + class/template display) into the
+                // native RecruitSingleSoldierTextKey ({0}=name). Resolved design: count + class, no name.
+                AddRecruitLines(data, mod, o.Units);
+                AddRecruitLines(data, mod, o.CustomCharacters);
+
+                // SetMaxDiplomacyStates — List<OutcomeMaxDiplomacyStateChange>; native
+                // NewDiplomaticStateTextKey ({0}=faction name). Read the entry's faction def. NOTE: the
+                // decompiled struct names the GeoFactionDef member "FacionDef" (engine typo), not "Faction".
+                if (o.SetMaxDiplomacyStates != null)
+                {
+                    foreach (OutcomeMaxDiplomacyStateChange ms in o.SetMaxDiplomacyStates)
+                    {
+                        AddFactionKeyLine(data, mod.NewDiplomaticStateTextKey, ms.FacionDef);
+                    }
+                }
+
+                // SetDiplomaticObjectives — List<OutcomeSetDiplomaticObjective>; native
+                // NewDiplomaticObjectiveTextKey ({0}=faction name). The GeoFactionDef member is
+                // "WithFaction" (confirmed at the decompiled struct), not "Faction".
+                if (o.SetDiplomaticObjectives != null)
+                {
+                    foreach (OutcomeSetDiplomaticObjective dobj in o.SetDiplomaticObjectives)
+                    {
+                        AddFactionKeyLine(data, mod.NewDiplomaticObjectiveTextKey, dobj.WithFaction);
+                    }
+                }
+
+                // ConvertSiteToPhoenixBase — bool. Native NewPhoenixBaseTextKey ({0}=live base site name).
+                // The site is apply-time; substitute a generic authored token.
+                if (o.ConvertSiteToPhoenixBase)
+                {
+                    AddConvertBaseLine(data, mod);
+                }
+
+                // HavenPopulationChange — int. Native HavenPopulationChangeTextKey ({0}=live haven name,
+                // {1}=int delta). Haven is apply-time; substitute a generic haven token + the signed delta.
+                if (o.HavenPopulationChange != 0)
+                {
+                    AddHavenPopulationLine(data, mod, o.HavenPopulationChange);
+                }
+
+                // SpawnAlienHavenAttacksNearPalace — int (count). Native MultipleHavensAttackedTextKey
+                // takes ZERO placeholders (a plain .Localize() presence line). Emit it when count > 0.
+                if (o.SpawnAlienHavenAttacksNearPalace > 0)
+                {
+                    AddHavenAttacksLine(data, mod);
+                }
+            }
+
+            // Auto-applied single-choice follow-up event (GeoscapeEventSystem.OnEventTriggered [651]):
+            // when TriggerEncounterID targets an event with HasSingleChoice (Choices.Count <= 1, not the
+            // marketplace), conditions satisfied, and no TFTV OnEventTriggered dynamic-choice mutation, the
+            // game immediately completes Choices[0].Outcome under that follow-up's EventID (e.g. PROG_PU2 ->
+            // PROG_PU2_CHOICE3EVENT). Inline its outcome with cycle + depth guards so the player sees the
+            // real effects and TFTV's per-event exclusion list checks the follow-up's EventID.
+            if (remainingDepth > 0 && !string.IsNullOrEmpty(o.TriggerEncounterID) && visited.Add(o.TriggerEncounterID))
+            {
+                AppendAutoTriggeredFollowUp(data, mod, o.TriggerEncounterID, isMistExploration, eventContext, visited, remainingDepth - 1);
+            }
+        }
+
+        private static void AppendAutoTriggeredFollowUp(
+            EventOutcomeData data,
+            UIModuleSiteEncounters mod,
+            string triggerId,
+            bool isMistExploration,
+            GeoscapeEventContext eventContext,
+            HashSet<string> visited,
+            int remainingDepth)
+        {
+            try
+            {
+                DefRepository repo = GameUtl.GameComponent<DefRepository>();
+                PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef nextDef = FindEventDef(repo, triggerId);
+                PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventData nextData = nextDef?.GeoscapeEventData;
+                if (nextData == null || !nextData.HasSingleChoice
+                    || nextData.Choices == null || nextData.Choices.Count != 1
+                    || nextData.Choices[0]?.Outcome == null)
+                {
+                    return;
+                }
+                if (nextData.Conditions != null && nextData.Conditions.Count > 0
+                    && (eventContext == null || !nextData.IsMatchingConditions(eventContext)))
+                {
+                    return;
+                }
+                if (TftvConfigBridge.WillMutateOnEventTriggered(nextData.EventID))
+                {
+                    return;
+                }
+                GeoscapeEventSystem eventSystem = GameUtl.CurrentLevel()?.GetComponent<GeoLevelController>()?.EventSystem;
+                if (eventSystem != null && eventSystem.IsEventTheMarketplace(nextData))
+                {
+                    return;
+                }
+                AppendOutcome(data, mod, nextData.Choices[0].Outcome, nextData.EventID, isMistExploration, eventContext, visited, remainingDepth);
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] EventOutcomeAdapter.AppendAutoTriggeredFollowUp failed: " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -524,7 +602,7 @@ namespace Morgott.Oracle
                             OracleLog.Debug("[Oracle] unmapped event variable '" + name + "'");
                         }
                         break;
-                    // HiddenNoOp: an additive 0..0 no-op — skip silently, not a coverage gap.
+                        // HiddenNoOp: an additive 0..0 no-op — skip silently, not a coverage gap.
                 }
             }
             catch (Exception ex)
@@ -753,6 +831,27 @@ namespace Morgott.Oracle
         }
 
         /// <summary>
+        /// Resolve a follow-up event id to its <c>GeoscapeEventDef</c> by <c>EventID</c> (mirroring
+        /// <c>GeoscapeEventSystem.GetEventByID</c> [282], first match wins). Null when not found.
+        /// </summary>
+        private static PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef FindEventDef(DefRepository repo, string eventId)
+        {
+            if (repo == null || string.IsNullOrEmpty(eventId))
+            {
+                return null;
+            }
+            foreach (PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef ed
+                in repo.GetAllDefs<PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef>())
+            {
+                if (ed != null && ed.GeoscapeEventData != null && ed.GeoscapeEventData.EventID == eventId)
+                {
+                    return ed;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Resolve a follow-up event id to its localized title: the <c>GeoscapeEventDef</c> whose <c>EventID</c>
         /// matches (mirroring <c>GeoscapeEventSystem.GetEventByID</c> [282], first match wins) and its
         /// <c>GeoscapeEventData.Title.Localize()</c>. Empty when no def matches, the data/title is missing, or
@@ -762,22 +861,13 @@ namespace Morgott.Oracle
         {
             try
             {
-                if (repo == null || string.IsNullOrEmpty(eventId))
+                PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef ed = FindEventDef(repo, eventId);
+                if (ed == null || ed.GeoscapeEventData.Title == null)
                 {
                     return string.Empty;
                 }
-                foreach (PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef ed
-                    in repo.GetAllDefs<PhoenixPoint.Geoscape.Events.Eventus.GeoscapeEventDef>())
-                {
-                    if (ed == null || ed.GeoscapeEventData == null
-                        || ed.GeoscapeEventData.EventID != eventId
-                        || ed.GeoscapeEventData.Title == null)
-                    {
-                        continue;
-                    }
-                    string s = Loc.Clean(ed.GeoscapeEventData.Title.Localize());
-                    return string.IsNullOrEmpty(s) ? string.Empty : s;
-                }
+                string s = Loc.Clean(ed.GeoscapeEventData.Title.Localize());
+                return string.IsNullOrEmpty(s) ? string.Empty : s;
             }
             catch (Exception ex)
             {

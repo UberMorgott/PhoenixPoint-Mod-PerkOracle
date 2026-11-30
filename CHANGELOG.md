@@ -4,6 +4,19 @@ All notable changes to Oracle are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1] - 2026-12-01
+
+### Fixed
+- **TFTV diplomacy penalty preview on excluded story missions and events** (thanks to
+  Mihai_Stefan37 on Steam Workshop): with TFTV's *Double diplomatic penalties* option
+  enabled, Oracle no longer shows doubled Phoenix reputation loss on the story/progression
+  events that TFTV hardlocks in `ExcludedEventsDiplomacyPenalty`.
+- **Chained single-choice follow-up events** (e.g. `PROG_PU2` → `PROG_PU2_CHOICE3EVENT`):
+  event previews now inline unconditional, non-mutated single-choice follow-up outcomes
+  using the follow-up event's own ID and exclusion status.
+- **TFTV Void Omen #31 (mist exploration bonus)** resource preview: positive exploration
+  resource rewards in mist now mirror TFTV's sequential float scaling and rounding.
+
 ## [1.7.0] - 2026-08-23
 
 ### Added

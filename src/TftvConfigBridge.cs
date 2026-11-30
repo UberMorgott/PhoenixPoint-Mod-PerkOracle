@@ -569,14 +569,44 @@ namespace Morgott.Oracle
         private static FieldInfo _resourceMultiplierField;
         private static bool _resourceMultiplierResolved;
 
+        // VO#31 (TFTVVoidOmensExpansion.WorldOmens.RaiseMistExplorationRewards): multiplies positive resource
+        // rewards at Mist exploration sites by VO31RewardMultiplier (1.5f) in GenerateFactionReward Postfix.
+        // Note: VO#34 (GeoscapeOmens.HalveIncidentRewards) only affects TFTV_INCIDENT_*_OUTCOME_* single-choice
+        // resolution events (multi-choice _INTRO events have no static outcomes), so Oracle never previews it.
+        private const float DefaultVo31RewardMultiplier = 1.5f;
+        private static FieldInfo _voidOmensCheckField;
+        private static bool _voidOmensCheckResolved;
+        private static float _vo31RewardMultiplier = DefaultVo31RewardMultiplier;
+        private static bool _vo31MultiplierResolved;
+
         /// <summary>
-        /// The total multiplier the game applies to every event-outcome resource amount before granting it,
-        /// so a preview can match the real reward. Under TFTV this is
-        /// <c>0.8 * ResourceMultiplierSetting</c> (the campaign's chosen resource multiplier); when TFTV is
-        /// absent the patch never runs, so this is <c>1.0</c> (raw def value). Fails open to <c>1.0</c> on any
-        /// reflection error so the tooltip never breaks. Read-only: never invokes the apply path.
+        /// TFTV's unconditional per-resource base multiplier (<c>0.8f</c> when TFTV is loaded, <c>1.0</c>
+        /// otherwise). Kept separate from <see cref="EventResourceSettingMultiplier"/> so callers apply the
+        /// exact sequential float32 multiplications TFTV runs in <c>TFTVSpecialDifficulties.cs:430-449</c>.
         /// </summary>
-        public static float EventResourceRewardMultiplier
+        public static float EventBaseResourceRewardMultiplier
+        {
+            get
+            {
+                try
+                {
+                    EnsureInitialized();
+                    return _available ? TftvBaseResourceRewardMultiplier : 1f;
+                }
+                catch (Exception ex)
+                {
+                    OracleLog.Debug("[Oracle] EventBaseResourceRewardMultiplier failed, using 1.0: " + ex.Message);
+                    return 1f;
+                }
+            }
+        }
+
+        /// <summary>
+        /// TFTV's campaign <c>ResourceMultiplierSetting</c> applied after
+        /// <see cref="EventBaseResourceRewardMultiplier"/>. Returns <c>1.0</c> when TFTV is absent, the setting
+        /// is uninitialized (non-positive), or reflection fails.
+        /// </summary>
+        public static float EventResourceSettingMultiplier
         {
             get
             {
@@ -585,23 +615,40 @@ namespace Morgott.Oracle
                     EnsureInitialized();
                     if (!_available)
                     {
-                        // TFTV not loaded (or its config didn't resolve) -> patch doesn't run -> no scaling.
                         return 1f;
                     }
-
-                    float multiplier = TftvBaseResourceRewardMultiplier;
                     float setting = ReadResourceMultiplierSetting();
-                    // TFTV only applies the player setting when it differs from 1; a non-positive value means
-                    // the option was never initialized (no active campaign) -> ignore it, keep the 0.8 base.
-                    if (setting > 0f)
-                    {
-                        multiplier *= setting;
-                    }
-                    return multiplier;
+                    return setting > 0f ? setting : 1f;
                 }
                 catch (Exception ex)
                 {
-                    OracleLog.Debug("[Oracle] EventResourceRewardMultiplier failed, using 1.0: " + ex.Message);
+                    OracleLog.Debug("[Oracle] EventResourceSettingMultiplier failed, using 1.0: " + ex.Message);
+                    return 1f;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Additional multiplier TFTV's Void Omen #31 (<c>WorldOmens.RaiseMistExplorationRewards</c>) applies
+        /// to POSITIVE resource rewards on Mist exploration sites. Returns <c>1.0</c> when TFTV or VO#31 is
+        /// absent (including TFTV 1.0 where <c>VoidOmensCheck.Length &lt;= 31</c>) or inactive.
+        /// </summary>
+        public static float MistExplorationResourceBonusMultiplier
+        {
+            get
+            {
+                try
+                {
+                    EnsureInitialized();
+                    if (!_available || !IsVoidOmenFlagActive(31))
+                    {
+                        return 1f;
+                    }
+                    return ReadVo31RewardMultiplier();
+                }
+                catch (Exception ex)
+                {
+                    OracleLog.Debug("[Oracle] MistExplorationResourceBonusMultiplier failed, using 1.0: " + ex.Message);
                     return 1f;
                 }
             }
@@ -624,6 +671,44 @@ namespace Morgott.Oracle
             }
             object value = _resourceMultiplierField.GetValue(null);
             return value is float f ? f : 0f;
+        }
+
+        /// <summary>Read live <c>TFTVVoidOmens.VoidOmensCheck[index]</c>; false on miss or shorter array (TFTV 1.0).</summary>
+        private static bool IsVoidOmenFlagActive(int omenIndex)
+        {
+            if (!_voidOmensCheckResolved)
+            {
+                _voidOmensCheckResolved = true;
+                Type tVoidOmens = AccessTools.TypeByName("TFTV.TFTVVoidOmens");
+                _voidOmensCheckField = tVoidOmens != null
+                    ? AccessTools.Field(tVoidOmens, "VoidOmensCheck")
+                    : null;
+            }
+            if (_voidOmensCheckField == null)
+            {
+                return false;
+            }
+            return _voidOmensCheckField.GetValue(null) is bool[] flags
+                   && omenIndex >= 0 && omenIndex < flags.Length
+                   && flags[omenIndex];
+        }
+
+        /// <summary>Read TFTV's <c>WorldOmens.VO31RewardMultiplier</c> const literal once; defaults to 1.5f.</summary>
+        private static float ReadVo31RewardMultiplier()
+        {
+            if (!_vo31MultiplierResolved)
+            {
+                _vo31MultiplierResolved = true;
+                Type tWorldOmens = AccessTools.TypeByName("TFTV.TFTVVoidOmensExpansion.WorldOmens");
+                FieldInfo field = tWorldOmens != null
+                    ? AccessTools.Field(tWorldOmens, "VO31RewardMultiplier")
+                    : null;
+                if (field != null && field.IsLiteral && field.GetRawConstantValue() is float literal && literal > 0f)
+                {
+                    _vo31RewardMultiplier = literal;
+                }
+            }
+            return _vo31RewardMultiplier;
         }
 
         // ---- Scrap-refund proration (matches the actual grant under TFTV) --------------------------
@@ -682,6 +767,7 @@ namespace Morgott.Oracle
         private static bool _diplomacyReflectionResolved;
         private static FieldInfo _diplomaticPenaltiesField;   // TFTVNewGameOptions.DiplomaticPenaltiesSetting (static bool)
         private static MethodInfo _voidOmensInPlayMethod;     // TFTVVoidOmens.CheckFordVoidOmensInPlay(GeoLevelController) -> int[]
+        private static bool _excludedEventsLatched;
         private static HashSet<string> _excludedEventsDiplomacyPenalty; // TFTVSpecialDifficulties...ExcludedEventsDiplomacyPenalty
         private static GeoFactionDef _phoenixFactionDef;      // base def "Phoenix_GeoPhoenixFactionDef"
         private static bool _phoenixFactionResolved;
@@ -732,9 +818,7 @@ namespace Morgott.Oracle
                 bool isPhoenix = (UnityEngine.Object)(object)_phoenixFactionDef != (UnityEngine.Object)null
                                  && (UnityEngine.Object)(object)change.TargetFaction == (UnityEngine.Object)(object)_phoenixFactionDef;
 
-                bool diplomaticPenalties = _diplomaticPenaltiesField != null
-                                           && _diplomaticPenaltiesField.GetValue(null) is bool penalties
-                                           && penalties;
+                bool diplomaticPenalties = IsDiplomaticPenaltiesEnabled();
 
                 GameDifficultyLevelDef difficulty = controller.CurrentDifficultyLevel;
                 bool rookieDifficulty = (UnityEngine.Object)(object)difficulty != (UnityEngine.Object)null
@@ -761,9 +845,90 @@ namespace Morgott.Oracle
             }
         }
 
+        /// <summary>
+        /// True if TFTV's <c>OnEventTriggered</c> Prefix (<c>TFTVDiplomacyPenalties.ImplementDiplomaticPenalties</c>)
+        /// will dynamically mutate <paramref name="eventId"/>'s choices/outcomes when it triggers (e.g. adding a
+        /// second "postpone" choice to <c>PROG_AN6_2</c> when <c>DiplomaticPenaltiesSetting</c> is ON, so it will
+        /// NOT auto-apply as a single-choice follow-up).
+        /// </summary>
+        public static bool WillMutateOnEventTriggered(string eventId)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(eventId))
+                {
+                    return false;
+                }
+                EnsureInitialized();
+                if (!_available)
+                {
+                    return false;
+                }
+                EnsureDiplomacyReflection();
+                return IsDiplomaticPenaltiesEnabled()
+                       && EventDiplomacyMath.IsDynamicDiplomacyPenaltyEvent(eventId);
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] WillMutateOnEventTriggered failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static bool IsDiplomaticPenaltiesEnabled()
+        {
+            return _diplomaticPenaltiesField != null
+                   && _diplomaticPenaltiesField.GetValue(null) is bool penalties
+                   && penalties;
+        }
+
         private static bool IsDiplomacyPenaltyExcluded(string eventId)
         {
+            if (string.IsNullOrEmpty(eventId))
+            {
+                return false;
+            }
+            EnsureExcludedEventsDiplomacyPenalty();
             return EventDiplomacyMath.IsPenaltyExcluded(eventId, _excludedEventsDiplomacyPenalty);
+        }
+
+        /// <summary>
+        /// Reflect TFTV's <c>ExcludedEventsDiplomacyPenalty</c> lazily and independently of other diplomacy
+        /// fields. Latches permanently when the list resolves, the TFTV type/field is absent, or a permanent
+        /// <see cref="TypeInitializationException"/> occurs; recoverable failures (<c>null</c> value before
+        /// init or transient exceptions) stay unlatched so the next hover retries.
+        /// </summary>
+        private static void EnsureExcludedEventsDiplomacyPenalty()
+        {
+            if (_excludedEventsLatched)
+            {
+                return;
+            }
+            bool permanentFailure = false;
+            try
+            {
+                Type tSpecial = AccessTools.TypeByName("TFTV.TFTVSpecialDifficulties");
+                HashSet<string> set = EventDiplomacyMath.TryReadExcludedEvents(tSpecial, out permanentFailure);
+                if (set != null)
+                {
+                    _excludedEventsDiplomacyPenalty = set;
+                    _excludedEventsLatched = true;
+                }
+                else if (permanentFailure)
+                {
+                    _excludedEventsDiplomacyPenalty = null;
+                    _excludedEventsLatched = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _excludedEventsDiplomacyPenalty = null;
+                if (permanentFailure || EventDiplomacyMath.IsPermanentTypeInitFailure(ex))
+                {
+                    _excludedEventsLatched = true;
+                }
+                OracleLog.Debug("[Oracle] ExcludedEventsDiplomacyPenalty lookup failed, failing open: " + ex.Message);
+            }
         }
 
         /// <summary>Resolve the TFTV diplomacy-multiplier reflection members once (each may stay null).</summary>
@@ -782,36 +947,6 @@ namespace Morgott.Oracle
                 _voidOmensInPlayMethod = tVoidOmens != null
                     ? AccessTools.Method(tVoidOmens, "CheckFordVoidOmensInPlay", new[] { typeof(GeoLevelController) })
                     : null;
-
-                try
-                {
-                    const BindingFlags anyNested = BindingFlags.Public | BindingFlags.NonPublic;
-                    Type tSpecial = AccessTools.TypeByName("TFTV.TFTVSpecialDifficulties");
-                    Type tOnGeoscape = tSpecial?.GetNestedType("OnGeoscape", anyNested);
-                    Type tPatch = tOnGeoscape?.GetNestedType(
-                        "TFTV_GeoEventChoiceOutcome_GenerateFactionReward_SpecialDifficultiesAndVO2AndVO8_patch",
-                        anyNested);
-                    FieldInfo excludedField = tPatch?.GetField(
-                        "ExcludedEventsDiplomacyPenalty",
-                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (excludedField?.GetValue(null) is IEnumerable<string> excluded)
-                    {
-                        var set = new HashSet<string>(StringComparer.Ordinal);
-                        foreach (string id in excluded)
-                        {
-                            if (!string.IsNullOrEmpty(id))
-                            {
-                                set.Add(id);
-                            }
-                        }
-                        _excludedEventsDiplomacyPenalty = set;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _excludedEventsDiplomacyPenalty = null;
-                    OracleLog.Debug("[Oracle] ExcludedEventsDiplomacyPenalty lookup failed, failing open: " + ex.Message);
-                }
             }
 
             if (!_phoenixFactionResolved)

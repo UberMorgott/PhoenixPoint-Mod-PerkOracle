@@ -1,5 +1,7 @@
 using System;
 using HarmonyLib;
+using PhoenixPoint.Common.Core;
+using PhoenixPoint.Geoscape.Entities;
 using PhoenixPoint.Geoscape.Events;
 using PhoenixPoint.Geoscape.Levels;
 using PhoenixPoint.Geoscape.View.ViewControllers.SiteEncounters;
@@ -36,14 +38,26 @@ namespace Morgott.Oracle
         /// false for a single inevitable / "OK"-acknowledge choice (or none). Set per event render by
         /// <see cref="EventChoiceCountGatePatch"/> and gates all preview output in <see cref="OnEnter"/>.
         /// </summary>
-        public static bool MultiChoiceEvent;
+        internal static bool MultiChoiceEvent { get; set; }
 
         /// <summary>
         /// <c>GeoscapeEvent.EventID</c> of the currently-displayed site-encounter event, captured by
         /// <see cref="EventChoiceCountGatePatch"/> and cleared on module disable. Passed to the outcome
         /// adapter so TFTV's per-event diplomacy-penalty exclusion list is honoured.
         /// </summary>
-        public static string CurrentEventId;
+        internal static string CurrentEventId { get; set; }
+
+        /// <summary>
+        /// True when the currently-displayed site-encounter event takes place at a Mist exploration site
+        /// (<c>GeoSiteType.Exploration</c> + <c>IsInMist</c>), so TFTV's VO#31 reward multiplier applies.
+        /// </summary>
+        internal static bool CurrentEventIsMistExploration { get; set; }
+
+        /// <summary>
+        /// Live <see cref="GeoscapeEventContext"/> of the currently-displayed event, used read-only to evaluate
+        /// <c>GeoscapeEventData.IsMatchingConditions</c> before inlining a single-choice follow-up event.
+        /// </summary>
+        internal static GeoscapeEventContext CurrentEventContext { get; set; }
 
         // Harmony injects the postfix param BY NAME from the original method's signature
         // (GeoFaction, GeoEventChoice, SiteBaseChoiceButton choiceButton, GeoscapeEventContext),
@@ -88,7 +102,11 @@ namespace Morgott.Oracle
                 {
                     return;
                 }
-                EventOutcomeData data = EventOutcomeAdapter.From(choice.Outcome, CurrentEventId);
+                EventOutcomeData data = EventOutcomeAdapter.From(
+                    choice.Outcome,
+                    CurrentEventId,
+                    CurrentEventIsMistExploration,
+                    CurrentEventContext);
                 var rows = EventOutcomePreview.Build(data);
                 if (rows.Count == 0)
                 {
@@ -185,11 +203,19 @@ namespace Morgott.Oracle
                     && eventData.EventData.Choices != null
                     && eventData.EventData.Choices.Count >= 2;
                 EventChoiceHoverPatch.CurrentEventId = eventData?.EventID;
+                EventChoiceHoverPatch.CurrentEventContext = eventData?.Context;
+                GeoSite site = eventData?.Context?.Site;
+                EventChoiceHoverPatch.CurrentEventIsMistExploration =
+                    (UnityEngine.Object)(object)site != (UnityEngine.Object)null
+                    && site.Type == GeoSiteType.Exploration
+                    && site.IsInMist;
             }
             catch (Exception ex)
             {
                 EventChoiceHoverPatch.MultiChoiceEvent = false;
                 EventChoiceHoverPatch.CurrentEventId = null;
+                EventChoiceHoverPatch.CurrentEventContext = null;
+                EventChoiceHoverPatch.CurrentEventIsMistExploration = false;
                 OracleLog.Debug("[Oracle] EventChoiceCountGatePatch.Prefix failed: " + ex.Message);
             }
         }
@@ -214,7 +240,10 @@ namespace Morgott.Oracle
         {
             try
             {
+                EventChoiceHoverPatch.MultiChoiceEvent = false;
                 EventChoiceHoverPatch.CurrentEventId = null;
+                EventChoiceHoverPatch.CurrentEventContext = null;
+                EventChoiceHoverPatch.CurrentEventIsMistExploration = false;
                 EventOutcomeTooltip.Hide();
             }
             catch (Exception ex)

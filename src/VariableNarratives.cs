@@ -156,9 +156,12 @@ namespace Morgott.Oracle
             m[name] = new Entry
             {
                 Kind = Kind.Counter,
-                UpKey = upKey, UpEn = upEn,
-                DownKey = downKey, DownEn = downEn,
-                SetKey = setKey, SetEn = setEn,
+                UpKey = upKey,
+                UpEn = upEn,
+                DownKey = downKey,
+                DownEn = downEn,
+                SetKey = setKey,
+                SetEn = setEn,
             };
         }
 

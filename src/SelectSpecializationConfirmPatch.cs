@@ -81,7 +81,7 @@ namespace Morgott.Oracle
                 string className = ResolveClassName(spec);
                 string question = string.Format(Loc.Get(ConfirmTerm, ConfirmFallback), className);
                 box.ShowSimplePrompt(question, MessageBoxIcon.Question, MessageBoxButtons.YesNo,
-                    delegate(MessageBoxCallbackResult res)
+                    delegate (MessageBoxCallbackResult res)
                     {
                         try
                         {

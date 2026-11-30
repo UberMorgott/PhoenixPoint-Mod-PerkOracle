@@ -173,16 +173,16 @@ namespace Morgott.Oracle
                     case UIGeoItemTooltip geo:
                         return AsLive(GeoDisplayedItem?.GetValue(geo) as ICommonItem, def);
                     case UIInventoryTooltip inv:
-                    {
-                        var module = InvEquipModule?.GetValue(inv) as UIModuleSoldierEquip;
-                        ICommonItem selected = AsLive(module?.SelectedSlot?.Item, def);
-                        if (selected != null)
                         {
-                            return selected;
+                            var module = InvEquipModule?.GetValue(inv) as UIModuleSoldierEquip;
+                            ICommonItem selected = AsLive(module?.SelectedSlot?.Item, def);
+                            if (selected != null)
+                            {
+                                return selected;
+                            }
+                            var hovered = InvHoveredSlot?.GetValue(inv) as UIInventorySlot;
+                            return AsLive(hovered?.Item, def);
                         }
-                        var hovered = InvHoveredSlot?.GetValue(inv) as UIInventorySlot;
-                        return AsLive(hovered?.Item, def);
-                    }
                     default:
                         return null;
                 }
