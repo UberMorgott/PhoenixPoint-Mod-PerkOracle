@@ -682,6 +682,7 @@ namespace Morgott.Oracle
         private static bool _diplomacyReflectionResolved;
         private static FieldInfo _diplomaticPenaltiesField;   // TFTVNewGameOptions.DiplomaticPenaltiesSetting (static bool)
         private static MethodInfo _voidOmensInPlayMethod;     // TFTVVoidOmens.CheckFordVoidOmensInPlay(GeoLevelController) -> int[]
+        private static HashSet<string> _excludedEventsDiplomacyPenalty; // TFTVSpecialDifficulties...ExcludedEventsDiplomacyPenalty
         private static GeoFactionDef _phoenixFactionDef;      // base def "Phoenix_GeoPhoenixFactionDef"
         private static bool _phoenixFactionResolved;
 
@@ -694,9 +695,9 @@ namespace Morgott.Oracle
         /// SAME sequential transforms, in the SAME order, with the SAME rounding:
         /// <list type="number">
         ///   <item>Diplomatic-penalties option (<c>TFTVNewGameOptions.DiplomaticPenaltiesSetting</c>): a
-        ///         Phoenix-faction penalty (<c>Value &lt;= 0</c>) doubles. The real patch also skips a fixed
-        ///         list of story events (<c>ExcludedEventsDiplomacyPenalty</c>); the event id is not reachable
-        ///         from the hovered choice, so we replicate the COMMON case (not excluded). See residual note.</item>
+        ///         Phoenix-faction penalty (<c>Value &lt;= 0</c>) doubles unless <paramref name="eventId"/>
+        ///         is in TFTV's reflected <c>ExcludedEventsDiplomacyPenalty</c> list (fails open when the
+        ///         id or reflected list is unavailable).</item>
         ///   <item>Rookie/Easy geoscape (<c>CurrentDifficultyLevel.Order == 1</c>): a Phoenix-faction reward
         ///         (<c>Value &gt;= 0</c>) doubles.</item>
         ///   <item>Void Omen #2 (<c>TFTVVoidOmens.CheckFordVoidOmensInPlay</c> contains 2): any non-zero value
@@ -708,7 +709,7 @@ namespace Morgott.Oracle
         /// <c>change.Value</c> when TFTV is absent or any reflected/engine member cannot be resolved, so the
         /// tooltip never throws and matches vanilla when the patch would not run.
         /// </summary>
-        public static int EventDiplomacyFinalValue(OutcomeDiplomacyChange change)
+        public static int EventDiplomacyFinalValue(OutcomeDiplomacyChange change, string eventId = null)
         {
             int raw = change.Value;
             try
@@ -731,46 +732,38 @@ namespace Morgott.Oracle
                 bool isPhoenix = (UnityEngine.Object)(object)_phoenixFactionDef != (UnityEngine.Object)null
                                  && (UnityEngine.Object)(object)change.TargetFaction == (UnityEngine.Object)(object)_phoenixFactionDef;
 
-                int v = raw;
+                bool diplomaticPenalties = _diplomaticPenaltiesField != null
+                                           && _diplomaticPenaltiesField.GetValue(null) is bool penalties
+                                           && penalties;
 
-                // 1. Diplomatic-penalties option: Phoenix penalty doubles (excluded-events residual aside).
-                if (_diplomaticPenaltiesField != null
-                    && _diplomaticPenaltiesField.GetValue(null) is bool penalties && penalties
-                    && isPhoenix && v <= 0)
-                {
-                    v *= 2;
-                }
-
-                // 2. Rookie/Easy geoscape (difficulty Order == 1): Phoenix reward doubles.
                 GameDifficultyLevelDef difficulty = controller.CurrentDifficultyLevel;
-                if ((UnityEngine.Object)(object)difficulty != (UnityEngine.Object)null
-                    && difficulty.Order == 1 && isPhoenix && v >= 0)
-                {
-                    v *= 2;
-                }
+                bool rookieDifficulty = (UnityEngine.Object)(object)difficulty != (UnityEngine.Object)null
+                                        && difficulty.Order == 1;
 
                 // Void Omens (3 & 4) need the in-play array; absence -> empty -> both branches skip.
                 int[] voidOmens = ReadVoidOmensInPlay(controller);
+                bool voidOmen2 = voidOmens != null && Array.IndexOf(voidOmens, 2) >= 0;
+                bool voidOmen8 = voidOmens != null && Array.IndexOf(voidOmens, 8) >= 0;
 
-                // 3. Void Omen #2: any non-zero value halved (ceil). This is the reported 4 -> 2 case.
-                if (voidOmens != null && Array.IndexOf(voidOmens, 2) >= 0 && v != 0)
-                {
-                    v = Mathf.CeilToInt(v * 0.5f);
-                }
-
-                // 4. Void Omen #8: non-Phoenix penalty scaled by 1.5 (round).
-                if (voidOmens != null && Array.IndexOf(voidOmens, 8) >= 0 && v <= 0 && !isPhoenix)
-                {
-                    v = Mathf.RoundToInt(v * 1.5f);
-                }
-
-                return v;
+                return EventDiplomacyMath.Compute(
+                    raw,
+                    isPhoenix,
+                    diplomaticPenalties,
+                    IsDiplomacyPenaltyExcluded(eventId),
+                    rookieDifficulty,
+                    voidOmen2,
+                    voidOmen8);
             }
             catch (Exception ex)
             {
                 OracleLog.Debug("[Oracle] EventDiplomacyFinalValue failed, using raw value: " + ex.Message);
                 return raw;
             }
+        }
+
+        private static bool IsDiplomacyPenaltyExcluded(string eventId)
+        {
+            return EventDiplomacyMath.IsPenaltyExcluded(eventId, _excludedEventsDiplomacyPenalty);
         }
 
         /// <summary>Resolve the TFTV diplomacy-multiplier reflection members once (each may stay null).</summary>
@@ -789,6 +782,36 @@ namespace Morgott.Oracle
                 _voidOmensInPlayMethod = tVoidOmens != null
                     ? AccessTools.Method(tVoidOmens, "CheckFordVoidOmensInPlay", new[] { typeof(GeoLevelController) })
                     : null;
+
+                try
+                {
+                    const BindingFlags anyNested = BindingFlags.Public | BindingFlags.NonPublic;
+                    Type tSpecial = AccessTools.TypeByName("TFTV.TFTVSpecialDifficulties");
+                    Type tOnGeoscape = tSpecial?.GetNestedType("OnGeoscape", anyNested);
+                    Type tPatch = tOnGeoscape?.GetNestedType(
+                        "TFTV_GeoEventChoiceOutcome_GenerateFactionReward_SpecialDifficultiesAndVO2AndVO8_patch",
+                        anyNested);
+                    FieldInfo excludedField = tPatch?.GetField(
+                        "ExcludedEventsDiplomacyPenalty",
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (excludedField?.GetValue(null) is IEnumerable<string> excluded)
+                    {
+                        var set = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (string id in excluded)
+                        {
+                            if (!string.IsNullOrEmpty(id))
+                            {
+                                set.Add(id);
+                            }
+                        }
+                        _excludedEventsDiplomacyPenalty = set;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _excludedEventsDiplomacyPenalty = null;
+                    OracleLog.Debug("[Oracle] ExcludedEventsDiplomacyPenalty lookup failed, failing open: " + ex.Message);
+                }
             }
 
             if (!_phoenixFactionResolved)

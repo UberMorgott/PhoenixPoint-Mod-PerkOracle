@@ -46,5 +46,8 @@
     <!-- SwapConfirmState is the pure confirm-popup lifecycle (phases + request token, no Unity types),
          so the re-entrancy and stale-callback rules test under net8. -->
     <Compile Include="..\..\src\SwapConfirmState.cs" Link="SwapConfirmState.cs" />
+    <!-- EventDiplomacyMath is the pure TFTV diplomacy-scaling core (no Unity/TFTV types),
+         so penalty-exclusion and modifier stacking test under net8. -->
+    <Compile Include="..\..\src\EventDiplomacyMath.cs" Link="EventDiplomacyMath.cs" />
   </ItemGroup>
 </Project>

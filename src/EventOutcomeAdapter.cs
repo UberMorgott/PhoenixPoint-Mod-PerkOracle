@@ -49,7 +49,7 @@ namespace Morgott.Oracle
     public static class EventOutcomeAdapter
     {
         /// <summary>Read an engine outcome into a pure DTO. Returns an empty DTO on null/error.</summary>
-        public static EventOutcomeData From(GeoEventChoiceOutcome o)
+        public static EventOutcomeData From(GeoEventChoiceOutcome o, string eventId = null)
         {
             var data = new EventOutcomeData();
             if (o == null)
@@ -109,7 +109,7 @@ namespace Morgott.Oracle
                     {
                         foreach (OutcomeDiplomacyChange d in o.Diplomacy)
                         {
-                            AddDiplomacyNativeLine(data, mod, d);
+                            AddDiplomacyNativeLine(data, mod, d, eventId);
                         }
                     }
 
@@ -382,7 +382,7 @@ namespace Morgott.Oracle
         /// the live leader is baked into the native key TEMPLATE ("лидер убежища") and {0} carries the target
         /// faction the leader's relation changes with (typically the player), read from <c>d.TargetFaction</c>.
         /// </summary>
-        private static void AddDiplomacyNativeLine(EventOutcomeData data, UIModuleSiteEncounters mod, OutcomeDiplomacyChange d)
+        private static void AddDiplomacyNativeLine(EventOutcomeData data, UIModuleSiteEncounters mod, OutcomeDiplomacyChange d, string eventId)
         {
             try
             {
@@ -400,7 +400,7 @@ namespace Morgott.Oracle
                 // Prefix conditionally multiplies OutcomeDiplomacyChange.Value (Void Omen #2 halves it, e.g.
                 // 4 -> 2; easy/penalties double it; VO#8 scales penalties). Mirror that here so the preview
                 // matches the actual grant. Multiplier is identity when TFTV is absent or no flag applies.
-                int scaled = TftvConfigBridge.EventDiplomacyFinalValue(d);
+                int scaled = TftvConfigBridge.EventDiplomacyFinalValue(d, eventId);
                 if (scaled == 0)
                 {
                     return;

@@ -38,6 +38,13 @@ namespace Morgott.Oracle
         /// </summary>
         public static bool MultiChoiceEvent;
 
+        /// <summary>
+        /// <c>GeoscapeEvent.EventID</c> of the currently-displayed site-encounter event, captured by
+        /// <see cref="EventChoiceCountGatePatch"/> and cleared on module disable. Passed to the outcome
+        /// adapter so TFTV's per-event diplomacy-penalty exclusion list is honoured.
+        /// </summary>
+        public static string CurrentEventId;
+
         // Harmony injects the postfix param BY NAME from the original method's signature
         // (GeoFaction, GeoEventChoice, SiteBaseChoiceButton choiceButton, GeoscapeEventContext),
         // so we declare only the one parameter we need, named exactly `choiceButton`.
@@ -81,7 +88,7 @@ namespace Morgott.Oracle
                 {
                     return;
                 }
-                EventOutcomeData data = EventOutcomeAdapter.From(choice.Outcome);
+                EventOutcomeData data = EventOutcomeAdapter.From(choice.Outcome, CurrentEventId);
                 var rows = EventOutcomePreview.Build(data);
                 if (rows.Count == 0)
                 {
@@ -177,10 +184,12 @@ namespace Morgott.Oracle
                     eventData != null && eventData.EventData != null
                     && eventData.EventData.Choices != null
                     && eventData.EventData.Choices.Count >= 2;
+                EventChoiceHoverPatch.CurrentEventId = eventData?.EventID;
             }
             catch (Exception ex)
             {
                 EventChoiceHoverPatch.MultiChoiceEvent = false;
+                EventChoiceHoverPatch.CurrentEventId = null;
                 OracleLog.Debug("[Oracle] EventChoiceCountGatePatch.Prefix failed: " + ex.Message);
             }
         }
@@ -205,6 +214,7 @@ namespace Morgott.Oracle
         {
             try
             {
+                EventChoiceHoverPatch.CurrentEventId = null;
                 EventOutcomeTooltip.Hide();
             }
             catch (Exception ex)
