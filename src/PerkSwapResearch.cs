@@ -1,13 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using Base.Core;
 using Base.Defs;
 using Base.UI;
+using HarmonyLib;
 using PhoenixPoint.Common.UI;
 using PhoenixPoint.Geoscape.Entities;
 using PhoenixPoint.Geoscape.Entities.Research;
 using PhoenixPoint.Geoscape.Entities.Research.Cost;
 using PhoenixPoint.Geoscape.Entities.Research.Reward;
+using PhoenixPoint.Geoscape.Levels;
+using PhoenixPoint.Geoscape.Levels.Factions;
 using UnityEngine;
 
 namespace Morgott.Oracle
@@ -170,12 +176,25 @@ namespace Morgott.Oracle
             }
         }
 
+        private static readonly FieldInfo UpdateHasAnythingToResearchField =
+            AccessTools.Field(typeof(Research), "_updateHasAnythingToResearch");
+
+        internal static bool IsHiddenOracleResearch(ResearchElement research)
+        {
+            ResearchDef def = research?.ResearchDef;
+            return (UnityEngine.Object)(object)def != (UnityEngine.Object)null
+                   && def.HideInUI
+                   && string.Equals(def.Id, ResearchId, StringComparison.Ordinal);
+        }
+
         /// <summary>
         /// Flip the registered research's UI visibility live: the game's research tabs (Available + Completed)
         /// filter on <c>!ResearchDef.HideInUI</c>, so setting <c>HideInUI</c> hides/shows the project without
-        /// touching the research tree or save state. No-op when the def is not registered (the perk swap was
-        /// never enabled this session). NEVER removes the def — it may be referenced by a save; hiding is the
-        /// safe, reversible "make it not exist in the UI" for a mid-campaign toggle-off. Fully guarded.
+        /// touching the research tree or save state. Also refreshes Phoenix's cached
+        /// <c>HasAnythingToResearch</c> flag (and clears any "new" badge when hiding) so the Geoscape
+        /// Research tab does not flash for a hidden project. NEVER removes the def — it may be referenced by
+        /// a save; hiding is the safe, reversible "make it not exist in the UI" for a mid-campaign toggle-off.
+        /// Fully guarded.
         /// </summary>
         public static void SetVisible(DefRepository repo, bool visible)
         {
@@ -189,6 +208,20 @@ namespace Morgott.Oracle
                     && (UnityEngine.Object)(object)def != (UnityEngine.Object)null)
                 {
                     def.HideInUI = !visible;
+                }
+
+                GeoPhoenixFaction phoenix = GameUtl.CurrentLevel()?.GetComponent<GeoLevelController>()?.PhoenixFaction;
+                if (phoenix != null)
+                {
+                    if (phoenix.Research != null && UpdateHasAnythingToResearchField != null)
+                    {
+                        UpdateHasAnythingToResearchField.SetValue(phoenix.Research, true);
+                    }
+                    if (!visible && phoenix.NewEntityKnowledge != null
+                        && phoenix.NewEntityKnowledge.TryGetValue("research", out List<string> newRes))
+                    {
+                        newRes?.Remove(ResearchId);
+                    }
                 }
             }
             catch (Exception ex)
@@ -319,9 +352,9 @@ namespace Morgott.Oracle
                 SetLocKey(ref ved.Description, "ORACLE_Research_Description");
                 SetLocKey(ref ved.BenefitsText, "ORACLE_Research_Benefits");
                 SetLocKey(ref ved.CompleteText, "ORACLE_Research_Complete");
-                // Reveal/Unlock text: empty key (project has no reveal/unlock stage worth narrating).
+                // ResearchTooltip reads UnlockText while Unlocked (available) and CompleteText once Completed.
                 SetLocKey(ref ved.RevealText, string.Empty);
-                SetLocKey(ref ved.UnlockText, string.Empty);
+                SetLocKey(ref ved.UnlockText, "ORACLE_Research_Description");
 
                 ApplyCustomIcon(ved);
                 return ved;
@@ -402,6 +435,37 @@ namespace Morgott.Oracle
                 OracleLog.Debug("[Oracle] PerkSwapResearch.TryLoadCustomIconSprite failed: " + ex.Message);
                 return null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Exclude hidden <c>Operative Reconditioning</c> (<c>!AllowPerkSwap &amp;&amp; HideInUI</c>) from
+    /// <c>Research.IsResearchable</c> so <c>Research.HasAnythingToResearch</c> does not blink the Geoscape
+    /// Research button when no visible research is available, while keeping the element registered in
+    /// <c>pp_ResearchDB</c> and preserving completed/already-queued state.
+    /// </summary>
+    [HarmonyPatch(typeof(Research), "IsResearchable")]
+    internal static class HiddenOracleResearchNotResearchablePatch
+    {
+        private static void Postfix(ResearchElement research, ref bool __result)
+        {
+            if (__result && PerkSwapResearch.IsHiddenOracleResearch(research))
+            {
+                __result = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Prevent hidden <c>Operative Reconditioning</c> from registering a "new research" badge on the
+    /// Geoscape Research tab when unlocked while <c>AllowPerkSwap == false</c>.
+    /// </summary>
+    [HarmonyPatch(typeof(GeoPhoenixFaction), "OnResearchAvailable")]
+    internal static class HiddenOracleResearchNoNewBadgePatch
+    {
+        private static bool Prefix(ResearchElement research)
+        {
+            return !PerkSwapResearch.IsHiddenOracleResearch(research);
         }
     }
 }

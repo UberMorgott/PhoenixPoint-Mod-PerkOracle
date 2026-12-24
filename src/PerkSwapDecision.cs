@@ -345,6 +345,96 @@ namespace Morgott.Oracle
             return isCurrent || verdict != PerkSwapVerdict.Allow;
         }
 
+        /// <summary>
+        /// Pure rolled-pool membership rule used by <see cref="RolledPoolMembership"/>: an installed TFTV
+        /// drill is NEVER a rolled-pool member regardless of whether its cloned def inherited
+        /// <c>PersonalProgressionTag</c>.
+        /// </summary>
+        public static bool IsRolledPoolMember(bool isDrill, bool tagPresent, bool poolMember)
+        {
+            return !isDrill && (tagPresent || poolMember);
+        }
+
+        /// <summary>
+        /// Pure TFTV fixed-perk lookup mirroring <c>PRMBetterClasses.PersonalPerksDef.GetPerk</c>
+        /// (<c>ConfigHelpers.cs:141-187</c>):
+        /// <list type="bullet">
+        ///   <item>Class 1 / Class 2 slots read <c>byFaction[allKey][className]</c>.</item>
+        ///   <item>Faction 1 / Faction 2 slots read <c>byFaction[factionKey][className]</c>, falling back
+        ///         to <paramref name="phoenixKey"/> and then <paramref name="allKey"/>.</item>
+        /// </list>
+        /// </summary>
+        public static string ResolveFixedPerkName(
+            string perkKey,
+            IDictionary<string, Dictionary<string, string>> byFaction,
+            string className,
+            string factionKey,
+            string phoenixKey = "Phoenix",
+            string allKey = "All Factions",
+            string class1Key = "Class 1",
+            string class2Key = "Class 2")
+        {
+            if (byFaction == null || string.IsNullOrEmpty(className))
+            {
+                return null;
+            }
+
+            if (string.Equals(perkKey, class1Key, StringComparison.Ordinal)
+                || string.Equals(perkKey, class2Key, StringComparison.Ordinal))
+            {
+                return LookupFixedByFaction(byFaction, allKey, className);
+            }
+
+            return LookupFixedByFaction(byFaction, factionKey, className)
+                   ?? LookupFixedByFaction(byFaction, phoenixKey, className)
+                   ?? LookupFixedByFaction(byFaction, allKey, className);
+        }
+
+        private static string LookupFixedByFaction(
+            IDictionary<string, Dictionary<string, string>> byFaction,
+            string factionKey,
+            string className)
+        {
+            if (string.IsNullOrEmpty(factionKey)
+                || !byFaction.TryGetValue(factionKey, out Dictionary<string, string> byClass)
+                || byClass == null)
+            {
+                return null;
+            }
+            return byClass.TryGetValue(className, out string name) && !string.IsNullOrEmpty(name)
+                ? name
+                : null;
+        }
+
+        /// <summary>
+        /// Pure original-perk resolution rule for a slot:
+        /// <list type="bullet">
+        ///   <item>If <paramref name="storedOriginalName"/> is non-empty, resolve ONLY that stored name.
+        ///         An unknown/removed def name returns <c>null</c> and MUST NOT fall back to computed
+        ///         fixed-slot recovery.</item>
+        ///   <item>Only when <paramref name="storedOriginalName"/> is null/empty AND
+        ///         <paramref name="currentIsDrill"/> AND <paramref name="allowFixedRecovery"/> are true,
+        ///         invoke <paramref name="resolveFixedFallback"/>.</item>
+        /// </list>
+        /// </summary>
+        public static T ResolveOriginalOrFixedFallback<T>(
+            string storedOriginalName,
+            Func<string, T> resolveStored,
+            bool currentIsDrill,
+            bool allowFixedRecovery,
+            Func<T> resolveFixedFallback) where T : class
+        {
+            if (!string.IsNullOrEmpty(storedOriginalName))
+            {
+                return resolveStored != null ? resolveStored(storedOriginalName) : null;
+            }
+            if (currentIsDrill && allowFixedRecovery && resolveFixedFallback != null)
+            {
+                return resolveFixedFallback();
+            }
+            return null;
+        }
+
         private static bool Contains<T>(IReadOnlyCollection<T> owned, T value, IEqualityComparer<T> comparer)
         {
             foreach (T item in owned)

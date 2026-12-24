@@ -171,6 +171,7 @@ namespace Morgott.Oracle
 
             // --- Vanilla ---
             Counter(m, "w", "ORACLE_VAR_W", "Strange finds keep surfacing across the wastes — something out there is stirring.");
+            Counter(m, "Weird", "ORACLE_VAR_W", "Strange finds keep surfacing across the wastes — something out there is stirring.");
             Counter(m, "Polyphonic", "ORACLE_VAR_POLYPHONIC", "The Polyphonic voices gain sway within Synedrion.");
             Counter(m, "Terraformers", "ORACLE_VAR_TERRAFORMERS", "The Terraformers' vision takes hold within Synedrion.");
             Counter(m, "BC_SDI", "ORACLE_VAR_BC_SDI_UP", "The Pandoran threat deepens.",

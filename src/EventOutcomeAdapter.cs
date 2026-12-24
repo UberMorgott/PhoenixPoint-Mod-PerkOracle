@@ -256,11 +256,16 @@ namespace Morgott.Oracle
                 // SetDiplomaticObjectives — List<OutcomeSetDiplomaticObjective>; native
                 // NewDiplomaticObjectiveTextKey ({0}=faction name). The GeoFactionDef member is
                 // "WithFaction" (confirmed at the decompiled struct), not "Faction".
+                // Mirror GeoEventChoiceOutcome.cs:329-357: null EventID is skipped and empty EventID
+                // clears the objective without creating a reward entry.
                 if (o.SetDiplomaticObjectives != null)
                 {
                     foreach (OutcomeSetDiplomaticObjective dobj in o.SetDiplomaticObjectives)
                     {
-                        AddFactionKeyLine(data, mod.NewDiplomaticObjectiveTextKey, dobj.WithFaction);
+                        if (!string.IsNullOrEmpty(dobj.EventID))
+                        {
+                            AddFactionKeyLine(data, mod.NewDiplomaticObjectiveTextKey, dobj.WithFaction);
+                        }
                     }
                 }
 

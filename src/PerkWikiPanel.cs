@@ -4,6 +4,7 @@ using System.Linq;
 using Base.Core;
 using PhoenixPoint.Common.Entities;
 using PhoenixPoint.Common.Entities.Characters;
+using PhoenixPoint.Common.Entities.GameTagsTypes;
 using PhoenixPoint.Geoscape.Entities;
 using PhoenixPoint.Geoscape.Levels;
 using PhoenixPoint.Geoscape.Levels.Factions;
@@ -61,6 +62,8 @@ namespace Morgott.Oracle
         private const string DrillOrFallback = "or";
         private const string DrillResearchTerm = "ORACLE_DRILL_RESEARCH";
         private const string DrillResearchFallback = "Research";
+        private const string DrillTrainingFacilityTerm = "ORACLE_DRILL_TRAINING_FACILITY";
+        private const string DrillTrainingFacilityFallback = "Requires a functioning Training Facility";
         private const float DrillInfoWidth = 520f; // wrap width of the drill requirement flyout text
 
         // Fraction of the root canvas a wiki panel may cover (the rest is the visible backdrop margin).
@@ -91,6 +94,16 @@ namespace Morgott.Oracle
         private static CanvasGroup _rootGroup;
 
         public static bool IsOpen => (UnityEngine.Object)(object)_root != (UnityEngine.Object)null;
+
+        /// <summary>
+        /// True only when the currently-open panel is the dual-class subclass picker's "CLASS PERKS"
+        /// preview banner. Used by <see cref="UIStateGeoModalOnCancelPatch"/> /
+        /// <see cref="UIStateGeoModalExitStatePatch"/> so they never interfere with other modals.
+        /// </summary>
+        internal static bool OpenedFromSubclassPicker { get; private set; }
+
+        /// <summary>Live swap context for the open swap wiki, or null for read-only / closed panels.</summary>
+        internal static PerkSwapContext ActiveSwapContext { get; private set; }
 
         /// <summary>
         /// Hide/restore the whole wiki while a native modal (our swap confirmation) is up.
@@ -183,6 +196,9 @@ namespace Morgott.Oracle
                 backdropGo.GetComponent<Button>().onClick.AddListener(Close);
 
                 BuildPanel(_root.transform, defs, rootCanvas, swapContext, titleTerm, titleFallback);
+                ActiveSwapContext = swapContext;
+                OpenedFromSubclassPicker = swapContext == null
+                    && string.Equals(titleTerm, SubclassWikiClickHandler.ClassTitleTerm, StringComparison.Ordinal);
             }
             catch (Exception ex)
             {
@@ -583,9 +599,7 @@ namespace Morgott.Oracle
             var gates = new List<KeyValuePair<string, int>>();
             foreach (DrillClassLevelInfo gate in info.ClassLevels)
             {
-                string cls = (UnityEngine.Object)(object)gate.ClassTag != (UnityEngine.Object)null
-                    ? gate.ClassTag.className
-                    : null;
+                string cls = ResolveClassTagTitle(gate.ClassTag);
                 gates.Add(new KeyValuePair<string, int>(cls, gate.MinimumLevel));
             }
             var profGroups = new List<IReadOnlyList<string>>();
@@ -635,6 +649,10 @@ namespace Morgott.Oracle
 
             if (viewer != null && !taken && !unlocked)
             {
+                if (faction != null && !TftvDrillsBridge.HasFunctioningTrainingFacility(faction))
+                {
+                    lines.Add("  ! " + Loc.Get(DrillTrainingFacilityTerm, DrillTrainingFacilityFallback));
+                }
                 // TFTV's own "why is this locked" wording — never re-worded here.
                 foreach (string missing in TftvDrillsBridge.GetMissingRequirementDescriptions(faction, viewer, info.Drill))
                 {
@@ -932,7 +950,9 @@ namespace Morgott.Oracle
                 // soldier's personal track ONCE for this class tab; the TFTV config is the fallback only.
                 // Random slots never read runtime (they stay anonymized), so rolled perks never leak here.
                 AbilityTrackSlot[] personalSlots =
-                    ClassPerkProvider.GetPersonalTrackSlots(spec, viewer, out string runtimeSource);
+                    ClassPerkProvider.GetPersonalTrackSlots(spec, viewer, out string runtimeSource,
+                        out GeoCharacter representative);
+                string viewerFactionKey = (representative ?? viewer)?.OriginalFactionDef?.GetPPName();
                 var dbg = OracleMain.DebugLoggingEnabled
                     ? new System.Text.StringBuilder("[Oracle] Row3 render for " + ((UnityEngine.Object)(object)spec).name
                         + " (slots=" + slots + ", runtimeSource=" + runtimeSource + "):")
@@ -961,6 +981,7 @@ namespace Morgott.Oracle
                         {
                             flyoutSlot = -1; // second click on the same slot -> just close
                             LayoutRebuilder.ForceRebuildLayoutImmediate(panelRt);
+                            FitToScreen(panelRt, rootCanvas);
                             return;
                         }
                         List<TacticalAbilityDef> pool = PerkWikiPool.ResolveForSlot(level0, className);
@@ -972,6 +993,7 @@ namespace Morgott.Oracle
                         flyout = BuildSlotFlyout(parent, pool, template, cellSize, canvasRect, rootCanvas);
                         flyoutSlot = level0;
                         LayoutRebuilder.ForceRebuildLayoutImmediate(panelRt);
+                        FitToScreen(panelRt, rootCanvas);
                     }
                     catch (Exception ex)
                     {
@@ -984,18 +1006,40 @@ namespace Morgott.Oracle
                     bool isFixed = TftvConfigBridge.Available && !TftvConfigBridge.IsSlotRandom(level0);
                     if (isFixed)
                     {
-                        // Native truth first: the soldier snapshot's cell at this slot index (== the fixed
-                        // perk, TFTV writes PersonalAbilities[i] at OrderOfPersonalPerks[i]); config fallback.
-                        TacticalAbilityDef runtimeDef = personalSlots != null && level0 < personalSlots.Length
-                            ? personalSlots[level0]?.Ability
+                        // Native truth first: the soldier snapshot's cell at this slot index, ignoring
+                        // drills and OriginalPerkStore-swapped slots (falling back to the stored original
+                        // or TFTV's fixed-perk config for this class + faction).
+                        AbilityTrackSlot runtimeSlot = personalSlots != null && level0 < personalSlots.Length
+                            ? personalSlots[level0]
                             : null;
+                        TacticalAbilityDef runtimeDef = runtimeSlot?.Ability;
+                        bool allowConfigFallback = true;
+                        if ((UnityEngine.Object)(object)runtimeDef != (UnityEngine.Object)null && representative != null)
+                        {
+                            string storedOrigName = OriginalPerkStore.GetOriginalDefName(
+                                (int)representative.Id, level0, PerkSwapper.TrackKey(runtimeSlot), runtimeDef.name);
+                            if (!string.IsNullOrEmpty(storedOrigName))
+                            {
+                                runtimeDef = TftvConfigBridge.ResolveDefByName(storedOrigName);
+                                allowConfigFallback = false;
+                            }
+                            else if (TftvDrillsBridge.IsDrill(runtimeDef))
+                            {
+                                runtimeDef = null;
+                                allowConfigFallback = TftvConfigBridge.CanRecoverTftvFixedSlot(representative);
+                            }
+                        }
                         bool hasRuntime = (UnityEngine.Object)(object)runtimeDef != (UnityEngine.Object)null
                             && (UnityEngine.Object)(object)runtimeDef.ViewElementDef != (UnityEngine.Object)null;
-                        TftvConfigBridge.TryGetTftvFixedPerk(level0, className, out TacticalAbilityDef configDef);
+                        TacticalAbilityDef configDef = null;
+                        if (!hasRuntime && allowConfigFallback)
+                        {
+                            TftvConfigBridge.TryGetTftvFixedPerk(level0, className, viewerFactionKey, out configDef);
+                        }
                         TacticalAbilityDef def = hasRuntime ? runtimeDef : configDef;
                         dbg?.Append("\n  slot ").Append(level0).Append(" [fixed] config=")
                             .Append(DefName(configDef)).Append(" runtime=").Append(DefName(runtimeDef))
-                            .Append(" -> ").Append(hasRuntime ? runtimeSource : "config");
+                            .Append(" -> ").Append(hasRuntime ? runtimeSource : (allowConfigFallback ? "config" : "none"));
 
                         if ((UnityEngine.Object)(object)def != (UnityEngine.Object)null
                             && (UnityEngine.Object)(object)def.ViewElementDef != (UnityEngine.Object)null)
@@ -1219,6 +1263,31 @@ namespace Morgott.Oracle
             return null;
         }
 
+        /// <summary>Localized class display name for a drill class gate; falls back to technical className.</summary>
+        private static string ResolveClassTagTitle(ClassTagDef classTag)
+        {
+            if ((UnityEngine.Object)(object)classTag == (UnityEngine.Object)null)
+            {
+                return null;
+            }
+            try
+            {
+                foreach (SpecializationDef spec in ClassPerkProvider.GetPlayableClasses())
+                {
+                    if ((UnityEngine.Object)(object)spec != (UnityEngine.Object)null
+                        && (UnityEngine.Object)(object)spec.ClassTag == (UnityEngine.Object)(object)classTag)
+                    {
+                        return ResolveClassTitle(spec);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] PerkWikiPanel.ResolveClassTagTitle failed: " + ex.Message);
+            }
+            return classTag.className;
+        }
+
         /// <summary>Localized class display name for the popup title; falls back to the class name.</summary>
         private static string ResolveClassTitle(SpecializationDef spec)
         {
@@ -1269,6 +1338,8 @@ namespace Morgott.Oracle
             }
             _root = null;
             _rootGroup = null;
+            ActiveSwapContext = null;
+            OpenedFromSubclassPicker = false;
         }
 
         private static void BuildPanel(Transform parent, List<TacticalAbilityDef> defs, Canvas rootCanvas,

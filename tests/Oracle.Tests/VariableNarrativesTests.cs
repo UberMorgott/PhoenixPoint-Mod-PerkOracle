@@ -137,5 +137,19 @@ namespace Morgott.Oracle.Tests
             var line = VariableNarratives.Resolve("CyclopsBuiltVariable", 1, 1, isSetOperation: true);
             Assert.Equal("The Cyclops walks.", line.English);
         }
+
+        [Fact]
+        public void Weird_Counter_Matches_W_Narrative()
+        {
+            var w = VariableNarratives.Resolve("w", 1, 1, isSetOperation: false);
+            var weird = VariableNarratives.Resolve("Weird", 1, 1, isSetOperation: false);
+
+            Assert.Equal(VariableNarratives.Status.Show, weird.Status);
+            Assert.Equal("ORACLE_VAR_W", weird.LocKey);
+            Assert.Equal(" (+1)", weird.Suffix);
+            Assert.Equal(w.LocKey, weird.LocKey);
+            Assert.Equal(w.English, weird.English);
+            Assert.Equal(w.Suffix, weird.Suffix);
+        }
     }
 }

@@ -202,7 +202,7 @@ namespace Morgott.Oracle
             }
         }
 
-        public override bool CanSafelyDisable => true;
+        public override bool CanSafelyDisable => false;
 
         /// <summary>
         /// Build marker for verifying WHICH build the game actually loaded (logged at enable + in the
@@ -226,33 +226,28 @@ namespace Morgott.Oracle
             }
             var harmony = (Harmony)HarmonyInstance;
             harmony.PatchAll(Assembly.GetExecutingAssembly());
+            TftvDrillsBridge.ApplyOptionalPatches(harmony);
             OracleLog.Debug("[Oracle] PatchAll done");
             LoadLocalization();
             // Swap history persists through the game's own mod-instance-data API (see
-            // OracleGeoscapeMod); the store itself only needs its diagnostic sink.
+            // OracleGeoscapeMod); the store itself only needs its diagnostic sink and drill check.
             OriginalPerkStore.Log = OracleLog.Debug;
+            OriginalPerkStore.IsDrillName = TftvDrillsBridge.IsDrillName;
             RegisterPerkSwapResearch();
         }
 
         /// <summary>
-        /// Keep the custom perk-swap research in sync with <see cref="AllowPerkSwap"/>. When the swap is
-        /// enabled, inject the research def (idempotent; dedups on Guid) so it exists on fresh games and
-        /// existing saves. Then flip its UI visibility to match the toggle: hidden while the swap is off,
-        /// visible while on. We NEVER remove the def once registered (it may be referenced by a save); hiding
-        /// via HideInUI is the safe, reversible way to make it "not exist" in the research UI. Called from
-        /// OnModEnabled and OnConfigChanged so both start-state and mid-campaign toggles (either direction)
-        /// are covered. Fully guarded: a missing template/repo logs and skips rather than throwing.
+        /// Always register the custom perk-swap research def on enable (idempotent; dedups on Guid) so
+        /// <c>Research.Initialize()</c> never drops completed/queued save state when
+        /// <see cref="AllowPerkSwap"/> is toggled off, and mid-campaign toggling ON works immediately.
+        /// Visibility in the research UI is controlled purely by <see cref="PerkSwapResearch.SetVisible"/>.
         /// </summary>
         private void RegisterPerkSwapResearch()
         {
             try
             {
                 DefRepository repo = GameUtl.GameComponent<DefRepository>();
-                if (AllowPerkSwap)
-                {
-                    PerkSwapResearch.EnsureRegistered(repo);
-                }
-                // Sync visibility to the toggle (idempotent; no-op when the def is not registered).
+                PerkSwapResearch.EnsureRegistered(repo);
                 PerkSwapResearch.SetVisible(repo, AllowPerkSwap);
             }
             catch (Exception ex)
@@ -323,6 +318,43 @@ namespace Morgott.Oracle
         public override void OnModDisabled()
         {
             OracleLog.Debug("[Oracle] OnModDisabled");
+            try
+            {
+                PerkWikiPanel.Close();
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] OnModDisabled PerkWikiPanel.Close failed: " + ex.Message);
+            }
+            try
+            {
+                EventOutcomeTooltip.Hide();
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] OnModDisabled EventOutcomeTooltip.Hide failed: " + ex.Message);
+            }
+            try
+            {
+                SwapConfirmModal.Clear();
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] OnModDisabled SwapConfirmModal.Clear failed: " + ex.Message);
+            }
+            try
+            {
+                var harmony = (Harmony)HarmonyInstance;
+                if (harmony != null)
+                {
+                    harmony.UnpatchAll(harmony.Id);
+                }
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] OnModDisabled UnpatchAll failed: " + ex.Message);
+            }
+            TftvDrillsBridge.ResetOptionalPatchState();
         }
     }
 }

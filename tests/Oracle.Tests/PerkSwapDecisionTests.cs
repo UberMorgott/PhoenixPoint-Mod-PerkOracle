@@ -514,5 +514,167 @@ namespace Morgott.Oracle.Tests
             Assert.Equal(0, alloc.FromSoldier);
             Assert.Equal(0, alloc.FromFaction);
         }
+
+        // ---- TFTV fixed-slot recovery lookup (PRMBetterClasses ConfigHelpers.cs:141-187) ------------
+
+        private static Dictionary<string, Dictionary<string, string>> SampleFaction2Table() =>
+            new Dictionary<string, Dictionary<string, string>>
+            {
+                ["Phoenix"] = new Dictionary<string, string>
+                {
+                    ["Technician"] = "ELECTRIC REINFORCEMENT",
+                    ["Priest"] = "PSYCHIC WARD",
+                },
+                ["NewJericho"] = new Dictionary<string, string>
+                {
+                    ["Technician"] = "AMPLIFY PAIN",
+                },
+                ["Anu"] = new Dictionary<string, string>
+                {
+                    ["Priest"] = "RESURRECT",
+                },
+            };
+
+        private static Dictionary<string, Dictionary<string, string>> SampleClassTable() =>
+            new Dictionary<string, Dictionary<string, string>>
+            {
+                ["All Factions"] = new Dictionary<string, string>
+                {
+                    ["Assault"] = "DASH",
+                    ["Technician"] = "FAST USE",
+                },
+            };
+
+        [Fact]
+        public void ResolveFixedPerkName_NjTechnicianLv7_ReturnsAmplifyPain()
+        {
+            string perk = PerkSwapDecision.ResolveFixedPerkName(
+                "Faction 2", SampleFaction2Table(), "Technician", "NewJericho");
+            Assert.Equal("AMPLIFY PAIN", perk);
+        }
+
+        [Fact]
+        public void ResolveFixedPerkName_AnuPriestLv7_ReturnsResurrect()
+        {
+            string perk = PerkSwapDecision.ResolveFixedPerkName(
+                "Faction 2", SampleFaction2Table(), "Priest", "Anu");
+            Assert.Equal("RESURRECT", perk);
+        }
+
+        [Fact]
+        public void ResolveFixedPerkName_Class1AndClass2_AlwaysUseAllFactions()
+        {
+            var table = SampleClassTable();
+            table["NewJericho"] = new Dictionary<string, string> { ["Technician"] = "WRONG_FACTION_ROW" };
+
+            Assert.Equal("FAST USE",
+                PerkSwapDecision.ResolveFixedPerkName("Class 1", table, "Technician", "NewJericho"));
+            Assert.Equal("DASH",
+                PerkSwapDecision.ResolveFixedPerkName("Class 2", table, "Assault", "Anu"));
+        }
+
+        [Fact]
+        public void ResolveFixedPerkName_UnknownOrMissingFaction_FallsBackToPhoenixThenAllFactions()
+        {
+            Assert.Equal("ELECTRIC REINFORCEMENT",
+                PerkSwapDecision.ResolveFixedPerkName("Faction 2", SampleFaction2Table(), "Technician", "Synedrion"));
+            Assert.Equal("PSYCHIC WARD",
+                PerkSwapDecision.ResolveFixedPerkName("Faction 2", SampleFaction2Table(), "Priest", null));
+            Assert.Equal("FAST USE",
+                PerkSwapDecision.ResolveFixedPerkName("Faction 1", SampleClassTable(), "Technician", "Synedrion"));
+        }
+
+        // ---- RolledPoolMembership: drills excluded regardless of PersonalProgressionTag -------------
+
+        [Theory]
+        [InlineData(true, true, true)]
+        [InlineData(true, true, false)]
+        [InlineData(true, false, true)]
+        [InlineData(true, false, false)]
+        public void IsRolledPoolMember_ExcludesDrillsRegardlessOfTagOrPool(bool isDrill, bool tagPresent, bool poolMember)
+        {
+            Assert.False(PerkSwapDecision.IsRolledPoolMember(isDrill, tagPresent, poolMember));
+        }
+
+        [Theory]
+        [InlineData(false, true, false, true)]
+        [InlineData(false, false, true, true)]
+        [InlineData(false, true, true, true)]
+        [InlineData(false, false, false, false)]
+        public void IsRolledPoolMember_NonDrill_FollowsTagOrPoolUnion(
+            bool isDrill, bool tagPresent, bool poolMember, bool expected)
+        {
+            Assert.Equal(expected, PerkSwapDecision.IsRolledPoolMember(isDrill, tagPresent, poolMember));
+        }
+
+        // ---- ResolveOriginalOrFixedFallback: unknown stored original must never substitute fixed perk ----
+
+        [Fact]
+        public void ResolveOriginalOrFixedFallback_UnknownStoredOriginal_ReturnsNullAndSkipsFixedFallback()
+        {
+            bool fallbackCalled = false;
+            string result = PerkSwapDecision.ResolveOriginalOrFixedFallback(
+                storedOriginalName: "RemovedThirdPartyModPerk_AbilityDef",
+                resolveStored: _ => null,
+                currentIsDrill: true,
+                allowFixedRecovery: true,
+                resolveFixedFallback: () =>
+                {
+                    fallbackCalled = true;
+                    return "AmplifyPain_AbilityDef";
+                });
+
+            Assert.Null(result);
+            Assert.False(fallbackCalled);
+        }
+
+        [Fact]
+        public void ResolveOriginalOrFixedFallback_KnownStoredOriginal_ReturnsStoredAndSkipsFixedFallback()
+        {
+            bool fallbackCalled = false;
+            string result = PerkSwapDecision.ResolveOriginalOrFixedFallback(
+                storedOriginalName: "Reckless_AbilityDef",
+                resolveStored: name => "RESOLVED:" + name,
+                currentIsDrill: true,
+                allowFixedRecovery: true,
+                resolveFixedFallback: () =>
+                {
+                    fallbackCalled = true;
+                    return "AmplifyPain_AbilityDef";
+                });
+
+            Assert.Equal("RESOLVED:Reckless_AbilityDef", result);
+            Assert.False(fallbackCalled);
+        }
+
+        [Fact]
+        public void ResolveOriginalOrFixedFallback_MissingBaselineOnDrill_UsesFixedFallbackOnlyWhenAllowed()
+        {
+            string recovered = PerkSwapDecision.ResolveOriginalOrFixedFallback(
+                storedOriginalName: null,
+                resolveStored: _ => "SHOULD_NOT_BE_CALLED",
+                currentIsDrill: true,
+                allowFixedRecovery: true,
+                resolveFixedFallback: () => "AmplifyPain_AbilityDef");
+            Assert.Equal("AmplifyPain_AbilityDef", recovered);
+
+            // Excluded soldier (e.g. Mercenary or Project Osiris) -> no fixed fallback.
+            string excluded = PerkSwapDecision.ResolveOriginalOrFixedFallback(
+                storedOriginalName: null,
+                resolveStored: _ => "SHOULD_NOT_BE_CALLED",
+                currentIsDrill: true,
+                allowFixedRecovery: false,
+                resolveFixedFallback: () => "AmplifyPain_AbilityDef");
+            Assert.Null(excluded);
+
+            // Non-drill slot without baseline -> no fixed fallback.
+            string nonDrill = PerkSwapDecision.ResolveOriginalOrFixedFallback(
+                storedOriginalName: null,
+                resolveStored: _ => "SHOULD_NOT_BE_CALLED",
+                currentIsDrill: false,
+                allowFixedRecovery: true,
+                resolveFixedFallback: () => "AmplifyPain_AbilityDef");
+            Assert.Null(nonDrill);
+        }
     }
 }

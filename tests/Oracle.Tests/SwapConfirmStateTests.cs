@@ -240,5 +240,28 @@ namespace Morgott.Oracle.Tests
             Assert.True(state.TryBegin(out int next));
             Assert.NotEqual(token, next);
         }
+
+        /// <summary>
+        /// When TryShow fails to display the modal (CannotShow), its finally block burns the confirm
+        /// entitlement and resolves the phase back to Idle so neither an immediate fallback nor a late
+        /// callback can ever perform an unconfirmed swap.
+        /// </summary>
+        [Fact]
+        public void CannotShow_BurnsConfirmEntitlement_AndReturnsToIdleWithoutConfirming()
+        {
+            SwapConfirmState state = Requested(out int token);
+
+            // Simulate TryShow's !opened finally cleanup (OpenModal returned without calling ModalShowHandler).
+            Assert.True(state.TryClaimConfirm(token));
+            Assert.True(state.TryResolve(token));
+
+            Assert.Equal(SwapModalPhase.Idle, state.Phase);
+            Assert.False(state.Busy);
+            // A late callback from that failed modal must NEVER execute onConfirm.
+            Assert.False(state.TryClaimConfirm(token));
+            // Subsequent clicks can still open a fresh modal.
+            Assert.True(state.TryBegin(out int next));
+            Assert.NotEqual(token, next);
+        }
     }
 }

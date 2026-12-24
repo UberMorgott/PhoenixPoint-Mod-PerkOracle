@@ -259,13 +259,14 @@ namespace Morgott.Oracle
             }
         }
 
-        // TFTV's own faction row keys, read as literals out of PRMBetterClasses.FactionKeys (they are
-        // `public const string`, so the value lives in metadata and GetRawConstantValue reads it with no
-        // instance). Resolved once, lazily, on first fixed-perk lookup. A miss keeps the value TFTV
-        // shipped when this was written — that is the only case where the string is compiled in.
+        // TFTV's own faction & perk-type keys, read as literals out of PRMBetterClasses.FactionKeys /
+        // PerkType (they are `public const string`, so GetRawConstantValue reads them with no instance).
+        // Resolved once, lazily, on first fixed-perk lookup.
         private static bool _factionKeysResolved;
         private static string _factionKeyPhoenix = "Phoenix";
         private static string _factionKeyAll = "All Factions";
+        private static string _perkTypeClass1 = "Class 1";
+        private static string _perkTypeClass2 = "Class 2";
 
         private static string FactionKeyPhoenix
         {
@@ -285,6 +286,24 @@ namespace Morgott.Oracle
             }
         }
 
+        private static string PerkTypeClass1
+        {
+            get
+            {
+                EnsureFactionKeys();
+                return _perkTypeClass1;
+            }
+        }
+
+        private static string PerkTypeClass2
+        {
+            get
+            {
+                EnsureFactionKeys();
+                return _perkTypeClass2;
+            }
+        }
+
         private static void EnsureFactionKeys()
         {
             if (_factionKeysResolved)
@@ -295,16 +314,21 @@ namespace Morgott.Oracle
             try
             {
                 Type t = AccessTools.TypeByName("PRMBetterClasses.FactionKeys");
-                if (t == null)
+                if (t != null)
                 {
-                    return;
+                    _factionKeyPhoenix = ReadConstString(t, "PX") ?? _factionKeyPhoenix;
+                    _factionKeyAll = ReadConstString(t, "All") ?? _factionKeyAll;
                 }
-                _factionKeyPhoenix = ReadConstString(t, "PX") ?? _factionKeyPhoenix;
-                _factionKeyAll = ReadConstString(t, "All") ?? _factionKeyAll;
+                Type tPerk = AccessTools.TypeByName("PRMBetterClasses.PerkType");
+                if (tPerk != null)
+                {
+                    _perkTypeClass1 = ReadConstString(tPerk, "Class_1") ?? _perkTypeClass1;
+                    _perkTypeClass2 = ReadConstString(tPerk, "Class_2") ?? _perkTypeClass2;
+                }
             }
             catch (Exception ex)
             {
-                OracleLog.Debug("[Oracle] FactionKeys read failed, using the shipped keys: " + ex.Message);
+                OracleLog.Debug("[Oracle] FactionKeys/PerkType read failed, using the shipped keys: " + ex.Message);
             }
         }
 
@@ -387,13 +411,22 @@ namespace Morgott.Oracle
 
         /// <summary>
         /// The FIXED additional perk TFTV grants at slot <paramref name="level0"/> for a soldier of
-        /// <paramref name="className"/>. Mirrors PRMBetterClasses <c>PersonalPerksDef.GetPerk</c>'s
-        /// non-random path (TFTV src ConfigHelpers.cs:129): <c>RelatedFixedPerks[faction][className]</c>
-        /// with the Phoenix row first (Faction_1/Faction_2 keys), then the "All Factions" row (Class_1/
-        /// Class_2 keys) — the wiki always shows the player's own (Phoenix) perspective. Returns false
-        /// when the bridge is down, the slot is random, or the class has no entry.
+        /// <paramref name="className"/> (Phoenix fallback perspective).
         /// </summary>
         public static bool TryGetTftvFixedPerk(int level0, string className, out TacticalAbilityDef def)
+        {
+            return TryGetTftvFixedPerk(level0, className, null, out def);
+        }
+
+        /// <summary>
+        /// The FIXED additional perk TFTV grants at slot <paramref name="level0"/> for a soldier of
+        /// <paramref name="className"/> and birth faction <paramref name="factionKey"/> (from
+        /// <c>character.OriginalFactionDef?.GetPPName()</c>). Mirrors PRMBetterClasses
+        /// <c>PersonalPerksDef.GetPerk</c> (ConfigHelpers.cs:141-187): Class 1/2 use "All Factions",
+        /// Faction 1/2 use <paramref name="factionKey"/> then "Phoenix" then "All Factions".
+        /// </summary>
+        public static bool TryGetTftvFixedPerk(int level0, string className, string factionKey,
+            out TacticalAbilityDef def)
         {
             def = null;
             EnsureInitialized();
@@ -414,18 +447,9 @@ namespace Morgott.Oracle
                 return false;
             }
 
-            // Keys come from TFTV's OWN constants (PRMBetterClasses.FactionKeys.PX / .All,
-            // ConfigHelpers.cs:233-243), read out of the INSTALLED assembly — reproducing the literals
-            // here would make every fixed perk silently vanish the day TFTV renames one.
-            string name = null;
-            if (byFaction.TryGetValue(FactionKeyPhoenix, out Dictionary<string, string> px) && px != null)
-            {
-                px.TryGetValue(className, out name);
-            }
-            if (name == null && byFaction.TryGetValue(FactionKeyAll, out Dictionary<string, string> all) && all != null)
-            {
-                all.TryGetValue(className, out name);
-            }
+            string name = PerkSwapDecision.ResolveFixedPerkName(
+                key, byFaction, className, factionKey,
+                FactionKeyPhoenix, FactionKeyAll, PerkTypeClass1, PerkTypeClass2);
             if (string.IsNullOrEmpty(name))
             {
                 return false;
@@ -433,6 +457,63 @@ namespace Morgott.Oracle
 
             def = ResolveAbilityName(name);
             return (UnityEngine.Object)(object)def != (UnityEngine.Object)null;
+        }
+
+        /// <summary>
+        /// Guard for retroactive TFTV fixed-slot recovery: TFTV Mercenaries
+        /// (<c>Mercenary_GameTagDef</c>) and Project Osiris revived soldiers (<c>OCPProduct_GameTagDef</c>)
+        /// receive custom authored/copied personal tracks rather than the standard faction/class table,
+        /// so fixed-slot recovery must not guess an original perk for them. Checked by tag def name so no
+        /// reflection into TFTV internals is required.
+        /// </summary>
+        public static bool CanRecoverTftvFixedSlot(GeoCharacter character)
+        {
+            if (character == null)
+            {
+                return false;
+            }
+            try
+            {
+                if (OriginalPerkStore.IsFixedRecoveryExcluded((int)character.Id))
+                {
+                    return false;
+                }
+                if (HasExcludedRecoveryTag(character.GameTags))
+                {
+                    return false;
+                }
+                if (character.TemplateDef != null && HasExcludedRecoveryTag(character.TemplateDef.GetGameTags()))
+                {
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] CanRecoverTftvFixedSlot failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static bool HasExcludedRecoveryTag(IEnumerable<PhoenixPoint.Common.Entities.GameTags.GameTagDef> tags)
+        {
+            if (tags == null)
+            {
+                return false;
+            }
+            foreach (var tag in tags)
+            {
+                if ((UnityEngine.Object)(object)tag == (UnityEngine.Object)null)
+                {
+                    continue;
+                }
+                if (string.Equals(tag.name, "Mercenary_GameTagDef", StringComparison.Ordinal)
+                    || string.Equals(tag.name, "OCPProduct_GameTagDef", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>

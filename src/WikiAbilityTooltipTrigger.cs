@@ -83,6 +83,13 @@ namespace Morgott.Oracle
                     return;
                 }
 
+                // Soldier switched or slot mutated since the wiki opened -> close stale wiki and abort.
+                if (!PerkSwapper.IsContextStillLive(SwapContext))
+                {
+                    PerkWikiPanel.Close();
+                    return;
+                }
+
                 // Research gate (pure verdict surfaced here): when the "require research" toggle is on and
                 // the soldier's faction has not completed the perk-swap research, deny with a localized
                 // on-screen-equivalent feedback message and leave the wiki open (no swap, no close).
@@ -125,17 +132,15 @@ namespace Morgott.Oracle
                     tip.Hide(); // drop the hover tooltip before the grid is torn down/rebuilt
                 }
 
-                // Confirmation step (vanilla modal, drills and normal perks alike). It shows exactly the
-                // price resolved above; on cancel nothing happens and the wiki stays open. Only
-                // CannotShow falls back to the immediate swap (the pre-confirmation behaviour) — a Busy
-                // result means a popup is already waiting for an answer, and swapping on it would be a
-                // swap the player never confirmed.
+                // Confirmation step (vanilla modal, drills and normal perks alike). Never apply a swap
+                // without explicit user confirmation: CannotShow aborts cleanly with a warning log.
                 PerkSwapContext ctx = SwapContext;
                 TacticalAbilityDef def = Def;
                 if (SwapConfirmModal.TryShow(ctx, def, spCost, () => Apply(ctx, def))
                     == SwapShowOutcome.CannotShow)
                 {
-                    Apply(ctx, def);
+                    Debug.LogWarning("[Oracle] PerkSwap aborted: confirmation modal could not be shown for "
+                        + def.name + ".");
                 }
             }
             catch (Exception ex)

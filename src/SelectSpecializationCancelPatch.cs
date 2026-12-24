@@ -1,5 +1,6 @@
 using System;
 using HarmonyLib;
+using PhoenixPoint.Common.Utils;
 using PhoenixPoint.Geoscape.View.ViewStates;
 using UnityEngine;
 
@@ -8,26 +9,22 @@ namespace Morgott.Oracle
     /// <summary>
     /// Two-stage cancel for the dual-class subclass picker's "CLASS PERKS" wiki banner.
     ///
-    /// The geoscape modal back/cancel action (RMB or Esc) routes through
-    /// <see cref="UIStateGeoModal.OnCancel"/> (UIStateGeoModal.cs:94), which closes the modal via
-    /// FinishQueriedState. While our banner is open we intercept the FIRST cancel to close ONLY the banner
-    /// (modal stays open); a SECOND cancel (banner already closed) falls through to the native exit. The
-    /// banner is only ever opened from within this modal (SubclassWikiClickHandler), and the progression
-    /// screen's wiki uses a different seam (UIModuleCharacterProgression.OnCancelInputHandler), so this
-    /// prefix never affects the progression-screen behavior.
-    ///
-    /// An ExitState postfix is the orphan fail-safe: whenever a geoscape modal actually closes (by ANY
-    /// route — cancel, selecting a class, Esc), any still-open banner is torn down so it can never outlive
-    /// the modal as a stranded overlay.
+    /// Scoped strictly to <see cref="ModalType.DualClassPicker"/> and panels opened from the subclass
+    /// picker (<see cref="PerkWikiPanel.OpenedFromSubclassPicker"/>), so other geoscape modals — notably
+    /// <see cref="SwapConfirmModal"/> (<c>ModalType.CharacterProgressionConfirmCharacter</c>) — are never
+    /// intercepted on Esc/RMB or allowed to close the swap wiki underneath on Cancel.
     /// </summary>
     [HarmonyPatch(typeof(UIStateGeoModal), "OnCancel")]
     internal static class UIStateGeoModalOnCancelPatch
     {
-        private static bool Prefix()
+        private static bool Prefix(UIStateGeoModal __instance)
         {
             try
             {
-                if (PerkWikiPanel.IsOpen)
+                if (__instance != null
+                    && __instance.ModalType == ModalType.DualClassPicker
+                    && PerkWikiPanel.IsOpen
+                    && PerkWikiPanel.OpenedFromSubclassPicker)
                 {
                     PerkWikiPanel.Close();
                     return false; // swallow this cancel: keep the modal open, just close our banner
@@ -44,12 +41,15 @@ namespace Morgott.Oracle
     [HarmonyPatch(typeof(UIStateGeoModal), "ExitState")]
     internal static class UIStateGeoModalExitStatePatch
     {
-        private static void Postfix()
+        private static void Postfix(UIStateGeoModal __instance)
         {
             try
             {
-                // Fail-safe: the modal is closing for good -> never leave an orphan banner behind.
-                if (PerkWikiPanel.IsOpen)
+                // Fail-safe: the subclass picker modal is closing for good -> never leave an orphan banner behind.
+                if (__instance != null
+                    && __instance.ModalType == ModalType.DualClassPicker
+                    && PerkWikiPanel.IsOpen
+                    && PerkWikiPanel.OpenedFromSubclassPicker)
                 {
                     PerkWikiPanel.Close();
                 }

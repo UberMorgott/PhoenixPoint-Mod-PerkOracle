@@ -135,15 +135,35 @@ namespace Morgott.Oracle
         /// </summary>
         private static bool EnsureBuilt(Canvas anchorCanvas)
         {
-            // Fast path: the clone is still alive — reuse it as-is.
+            Canvas targetRootCanvas = ((UnityEngine.Object)(object)anchorCanvas != (UnityEngine.Object)null)
+                ? anchorCanvas.rootCanvas
+                : null;
+
+            // Fast path: the clone is alive and its root canvas is still active and matches the anchor canvas.
             if ((UnityEngine.Object)(object)_root != (UnityEngine.Object)null
-                && (UnityEngine.Object)(object)_tip != (UnityEngine.Object)null)
+                && (UnityEngine.Object)(object)_tip != (UnityEngine.Object)null
+                && (UnityEngine.Object)(object)_rootCanvas != (UnityEngine.Object)null
+                && _rootCanvas.isActiveAndEnabled
+                && _rootCanvas.gameObject.activeInHierarchy
+                && ((UnityEngine.Object)(object)targetRootCanvas == (UnityEngine.Object)null
+                    || (UnityEngine.Object)(object)_rootCanvas == (UnityEngine.Object)(object)targetRootCanvas))
             {
                 return true;
             }
 
+            // Stale, inactive, or parented under a different root canvas — destroy the old clone and rebuild.
+            if ((UnityEngine.Object)(object)_root != (UnityEngine.Object)null)
+            {
+                UnityEngine.Object.Destroy(_root);
+            }
+            _root = null;
+            _rootRt = null;
+            _tip = null;
+            _rootCanvas = null;
+            _canvasRect = null;
+
             // (Re)build: resolve + cache the target canvas, then clone the native widget once.
-            _rootCanvas = anchorCanvas.rootCanvas;
+            _rootCanvas = targetRootCanvas;
             Transform rootParent = ((UnityEngine.Object)(object)_rootCanvas != (UnityEngine.Object)null)
                 ? _rootCanvas.transform
                 : anchorCanvas.transform;
@@ -180,13 +200,7 @@ namespace Morgott.Oracle
         {
             try
             {
-                var template = UnityEngine.Object.FindObjectsOfType<GeoRosterAbilityDetailTooltip>().FirstOrDefault();
-                if ((UnityEngine.Object)(object)template == (UnityEngine.Object)null)
-                {
-                    template = Resources.FindObjectsOfTypeAll<GeoRosterAbilityDetailTooltip>()
-                        .FirstOrDefault(t => (UnityEngine.Object)(object)t != (UnityEngine.Object)null
-                            && t.gameObject.scene.IsValid()); // a scene instance, not a prefab asset
-                }
+                var template = WikiIconFactory.FindNativeTooltipTemplate();
                 if ((UnityEngine.Object)(object)template == (UnityEngine.Object)null)
                 {
                     return null;

@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using Base.Core;
 using HarmonyLib;
+using I2.Loc;
 using PhoenixPoint.Common.Core;
 using PhoenixPoint.Common.Utils;
 using PhoenixPoint.Common.View.ViewControllers;
@@ -9,6 +10,7 @@ using PhoenixPoint.Geoscape.Levels;
 using PhoenixPoint.Geoscape.View;
 using PhoenixPoint.Geoscape.View.ViewControllers.Modal;
 using PhoenixPoint.Tactical.Entities.Abilities;
+using UnityEngine;
 using UnityEngine.UI;
 
 namespace Morgott.Oracle
@@ -82,11 +84,10 @@ namespace Morgott.Oracle
         /// <paramref name="onConfirm"/> only if the player confirms.
         ///
         /// Returns <see cref="SwapShowOutcome.CannotShow"/> when no popup is possible (no geoscape view,
-        /// or the binder's unconditional dereferences — ConfirmBuyAbilityDataBind.cs:65/78-80 — would
-        /// throw); only THEN may the caller swap immediately, exactly as before this step existed.
+        /// stale swap context, or the binder's unconditional dereferences — ConfirmBuyAbilityDataBind.cs
+        /// :65/78-80 — would throw); the caller must abort cleanly and NEVER swap unconfirmed.
         /// A click arriving while another popup is unanswered returns <see cref="SwapShowOutcome.Busy"/>
-        /// and is simply dropped: the pending popup is never replaced, and the immediate-swap fallback
-        /// must not run (that would swap without any confirmation).
+        /// and is simply dropped.
         /// </summary>
         public static SwapShowOutcome TryShow(PerkSwapContext ctx, TacticalAbilityDef chosen, int spCost,
             Action onConfirm)
@@ -99,7 +100,7 @@ namespace Morgott.Oracle
                 {
                     return SwapShowOutcome.Busy; // self-healing read; one popup at a time
                 }
-                if (ctx == null || ctx.Character?.Progression == null || ctx.Slot == null
+                if (!PerkSwapper.IsContextStillLive(ctx)
                     || (UnityEngine.Object)(object)chosen == (UnityEngine.Object)null || onConfirm == null)
                 {
                     return SwapShowOutcome.CannotShow;
@@ -189,8 +190,7 @@ namespace Morgott.Oracle
             {
                 if (!opened)
                 {
-                    // The caller falls back to the immediate swap on every non-Opened outcome, so burn
-                    // this request's confirm entitlement: a late callback must not swap a second time.
+                    // Burn this request's confirm entitlement so a late callback cannot fire.
                     _state.TryClaimConfirm(token);
                     if (_state.TryResolve(token))
                     {
@@ -217,28 +217,264 @@ namespace Morgott.Oracle
             return (object)data.Ability != null && ReferenceEquals(data.Ability, _ability);
         }
 
+        private const string DrillStaminaWarningTerm = "ORACLE_DRILL_STAMINA_WARNING";
+        private const string DrillStaminaWarningFallback = "Training a drill reduces the soldier's stamina to 0.";
+
+        private struct ModalTextSnapshot
+        {
+            public Text Text;
+            public Localize Localize;
+            public Color Color;
+            public string FallbackText;
+        }
+
+        private static ConfirmBuyAbilityDataBind _defaultsOwner;
+        private static int _defaultDescFontSize;
+        private static Color _defaultAbilityNameColor = Color.white;
+        private static ModalTextSnapshot _defaultHeaderText;
+
         /// <summary>
-        /// Re-label the SP cost of OUR confirm popup right after the binder wrote the shared def's price
-        /// into it (ConfirmBuyAbilityDataBind.cs:65/77). Keeps the def untouched; uses the binder's own
-        /// <c>SpTextPattern</c> so the colouring stays native. Any other confirm-buy popup is left alone.
+        /// Snapshot the shared confirm modal's pristine vanilla styling once per binder instance BEFORE
+        /// TFTV's <c>ConfirmBuyAbilityDataBind.ModalShowHandler</c> postfix can overwrite the header text,
+        /// disable its <see cref="Localize"/>, tint ability name, or clamp description fontSize to 40.
+        /// </summary>
+        private static void CaptureVanillaDefaults(ConfirmBuyAbilityDataBind bind, UIModal modal)
+        {
+            if ((UnityEngine.Object)(object)bind == (UnityEngine.Object)null
+                || (UnityEngine.Object)(object)modal == (UnityEngine.Object)null
+                || (UnityEngine.Object)(object)_defaultsOwner == (UnityEngine.Object)(object)bind)
+            {
+                return;
+            }
+            _defaultsOwner = bind;
+            _defaultDescFontSize = (UnityEngine.Object)(object)bind.AbilitiyDescriptionText != (UnityEngine.Object)null
+                ? bind.AbilitiyDescriptionText.fontSize
+                : 0;
+            _defaultAbilityNameColor = (UnityEngine.Object)(object)bind.AbilityNameText != (UnityEngine.Object)null
+                ? bind.AbilityNameText.color
+                : Color.white;
+            _defaultHeaderText = default;
+
+            Text header = FindModalHeaderText(bind, modal);
+            if ((UnityEngine.Object)(object)header != (UnityEngine.Object)null)
+            {
+                _defaultHeaderText = new ModalTextSnapshot
+                {
+                    Text = header,
+                    Localize = header.GetComponent<Localize>(),
+                    Color = header.color,
+                    FallbackText = header.text,
+                };
+            }
+        }
+
+        /// <summary>
+        /// Locate the single modal header <see cref="Text"/> that TFTV's
+        /// <c>DrillsUI.ResolveConfirmationHeaderText</c> targets, while explicitly excluding button
+        /// labels (<see cref="Selectable"/> / <see cref="PhoenixGeneralButton"/>), cost labels, and
+        /// ability name/description fields.
+        /// </summary>
+        private static Text FindModalHeaderText(ConfirmBuyAbilityDataBind bind, UIModal modal)
+        {
+            Transform spCostParent = (UnityEngine.Object)(object)bind.SPCostText != (UnityEngine.Object)null
+                ? bind.SPCostText.transform.parent
+                : null;
+            Text textMatchFallback = null;
+
+            foreach (Text t in modal.GetComponentsInChildren<Text>(true))
+            {
+                if ((UnityEngine.Object)(object)t == (UnityEngine.Object)null
+                    || (UnityEngine.Object)(object)t == (UnityEngine.Object)(object)bind.AbilityNameText
+                    || (UnityEngine.Object)(object)t == (UnityEngine.Object)(object)bind.AbilitiyDescriptionText
+                    || (UnityEngine.Object)(object)t == (UnityEngine.Object)(object)bind.SPCostText
+                    || ((UnityEngine.Object)(object)spCostParent != (UnityEngine.Object)null
+                        && t.transform.parent == spCostParent)
+                    || (UnityEngine.Object)(object)t.GetComponentInParent<Selectable>() != (UnityEngine.Object)null
+                    || (UnityEngine.Object)(object)t.GetComponentInParent<PhoenixGeneralButton>() != (UnityEngine.Object)null)
+                {
+                    continue;
+                }
+
+                Localize loc = t.GetComponent<Localize>();
+                if (IsLikelyAbilityField(t.gameObject?.name, loc))
+                {
+                    continue;
+                }
+                if (IsHeaderObjectName(t.gameObject?.name) || MatchesHeaderLocalization(loc))
+                {
+                    return t;
+                }
+                if ((UnityEngine.Object)(object)textMatchFallback == (UnityEngine.Object)null
+                    && IsConfirmationHeaderText(t.text))
+                {
+                    textMatchFallback = t;
+                }
+            }
+            return textMatchFallback;
+        }
+
+        private static bool IsHeaderObjectName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+            string lower = name.Replace(" ", string.Empty).ToLowerInvariant();
+            return lower.Contains("header") || lower.Contains("title") || lower.Contains("question");
+        }
+
+        private static bool IsLikelyAbilityField(string name, Localize loc)
+        {
+            if (IsHeaderObjectName(name))
+            {
+                return false;
+            }
+            if (!string.IsNullOrEmpty(name))
+            {
+                string lower = name.Replace(" ", string.Empty).ToLowerInvariant();
+                if (lower.Contains("abilityname") || lower.Contains("abilitydescription")
+                    || lower.Contains("abilitydesc") || lower.Contains("skillname")
+                    || lower.Contains("skilldescription") || lower.Contains("skilldesc"))
+                {
+                    return true;
+                }
+            }
+            if ((UnityEngine.Object)(object)loc != (UnityEngine.Object)null && !string.IsNullOrEmpty(loc.Term))
+            {
+                string upper = loc.Term.ToUpperInvariant();
+                if (upper.Contains("ABILITY_NAME") || upper.Contains("ABILITY_DESCRIPTION")
+                    || upper.Contains("ABILITY_DESC") || upper.Contains("SKILL_DESCRIPTION")
+                    || upper.Contains("SKILL_DESC"))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool MatchesHeaderLocalization(Localize loc)
+        {
+            if ((UnityEngine.Object)(object)loc == (UnityEngine.Object)null || string.IsNullOrEmpty(loc.Term))
+            {
+                return false;
+            }
+            string key = loc.Term;
+            if (string.Equals(key, "UI_CHARACTERPROGRESSION_CONFIRM_ABILITY_TITLE", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "CHARACTERPROGRESSION/CONFIRM_ABILITY_TITLE", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "UI/CHARACTERPROGRESSION/CONFIRMABILITY/TITLE", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            string upper = key.ToUpperInvariant();
+            return upper.Contains("CONFIRM") && upper.Contains("ABILITY");
+        }
+
+        private static bool IsConfirmationHeaderText(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+            string trimmed = value.Trim();
+            return trimmed.Equals("ACQUIRE ABILITY", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("REPLACE ABILITY", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("ACQUIRE DRILL", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("REPLACE DRILL", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Re-label and restore OUR confirm popup AFTER both the vanilla binder and TFTV's drill modal
+        /// postfix (<c>phoenixrising.tftv</c>) have run. Writes the exact swap SP cost FIRST so pricing is
+        /// always accurate even if cosmetic restoration fails, then restores any styling TFTV mutated on
+        /// the shared modal (header text/color + disabled <see cref="Localize"/>, ability name color,
+        /// description fontSize and interpolated description) and appends the localized stamina warning
+        /// when swapping to a drill under TFTV's stamina penalty option. Any other confirm-buy popup is
+        /// left untouched.
         /// </summary>
         [HarmonyPatch(typeof(ConfirmBuyAbilityDataBind), "ModalShowHandler")]
+        [HarmonyAfter("phoenixrising.tftv")]
         internal static class PriceLabelPatch
         {
+            private static void Prefix(ConfirmBuyAbilityDataBind __instance, UIModal modal)
+            {
+                try
+                {
+                    CaptureVanillaDefaults(__instance, modal);
+                }
+                catch (Exception ex)
+                {
+                    OracleLog.Debug("[Oracle] SwapConfirmModal defaults capture failed: " + ex.Message);
+                }
+            }
+
             private static void Postfix(ConfirmBuyAbilityDataBind __instance, UIModal modal)
             {
                 try
                 {
-                    if (!Owns(modal, out int cost) || !_state.TryMarkShown(_state.Token))
+                    if (!Owns(modal, out int cost))
+                    {
+                        return;
+                    }
+                    if (!_state.TryMarkShown(_state.Token))
                     {
                         return;
                     }
                     _modal = modal; // from here on Pending can verify the popup is still on screen
+
+                    // Write exact swap SP cost FIRST so pricing is always updated even if anything
+                    // cosmetic below throws.
                     Text label = __instance.SPCostText;
                     if ((UnityEngine.Object)(object)label != (UnityEngine.Object)null)
                     {
                         label.text = string.Format(__instance.SpTextPattern,
                             cost.ToString(CultureInfo.InvariantCulture));
+                    }
+
+                    // Restore ONLY the modal header text/color and re-enable its I2 Localize if TFTV disabled it.
+                    ModalTextSnapshot snap = _defaultHeaderText;
+                    if ((UnityEngine.Object)(object)snap.Text != (UnityEngine.Object)null)
+                    {
+                        snap.Text.color = snap.Color;
+                        if ((UnityEngine.Object)(object)snap.Localize != (UnityEngine.Object)null)
+                        {
+                            snap.Localize.enabled = true;
+                            snap.Localize.OnLocalize(true);
+                        }
+                        else if (!string.IsNullOrEmpty(snap.FallbackText))
+                        {
+                            snap.Text.text = snap.FallbackText;
+                        }
+                    }
+
+                    if (modal.Data is ConfirmBuyAbilityDataBind.Data data
+                        && (UnityEngine.Object)(object)data.Ability != (UnityEngine.Object)null
+                        && (UnityEngine.Object)(object)data.Ability.ViewElementDef != (UnityEngine.Object)null)
+                    {
+                        if ((UnityEngine.Object)(object)__instance.AbilityNameText != (UnityEngine.Object)null)
+                        {
+                            __instance.AbilityNameText.color = _defaultAbilityNameColor;
+                            __instance.AbilityNameText.text = data.Ability.ViewElementDef.DisplayName1.Localize();
+                        }
+
+                        if ((UnityEngine.Object)(object)__instance.AbilitiyDescriptionText != (UnityEngine.Object)null)
+                        {
+                            if (_defaultDescFontSize > 0)
+                            {
+                                __instance.AbilitiyDescriptionText.fontSize = _defaultDescFontSize;
+                            }
+                            // Interpolate against data.Ability (the chosen perk being previewed), matching
+                            // GeoRosterAbilityDetailTooltip.cs:57 and FactionSoldierJoinDataBind.cs:45.
+                            string desc = data.Ability.ViewElementDef.GetInterpolatedDescription(data.Ability);
+                            if (TftvDrillsBridge.IsDrill(data.Ability) && TftvDrillsBridge.StaminaPenaltyEnabled)
+                            {
+                                string warning = Loc.Get(DrillStaminaWarningTerm, DrillStaminaWarningFallback);
+                                if (!string.IsNullOrEmpty(warning))
+                                {
+                                    desc = string.IsNullOrEmpty(desc) ? warning : desc + "\n\n" + warning;
+                                }
+                            }
+                            __instance.AbilitiyDescriptionText.text = desc;
+                        }
                     }
                 }
                 catch (Exception ex)

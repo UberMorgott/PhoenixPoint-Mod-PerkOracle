@@ -41,15 +41,23 @@ namespace Morgott.Oracle
 
         private static List<TacticalAbilityDef> ResolveForSlotUncached(int level0, string className)
         {
-            if (TftvConfigBridge.Available
-                && TftvConfigBridge.TryGetTftvRandomPool(level0, className, out List<TacticalAbilityDef> tftvDefs)
-                && tftvDefs != null
-                && tftvDefs.Count > 0)
+            if (TftvConfigBridge.Available)
             {
-                return tftvDefs;
+                // TFTV fixed slots have no random roll pool — never fall back to the vanilla personal pool
+                // (which pulls in unrelated vanilla perks, Revenant/Starved abilities, and nominal drills).
+                if (!TftvConfigBridge.IsSlotRandom(level0))
+                {
+                    return new List<TacticalAbilityDef>();
+                }
+                if (TftvConfigBridge.TryGetTftvRandomPool(level0, className, out List<TacticalAbilityDef> tftvDefs)
+                    && tftvDefs != null
+                    && tftvDefs.Count > 0)
+                {
+                    return tftvDefs;
+                }
             }
 
-            // No TFTV (or TFTV returned nothing for this slot): show the global vanilla personal pool.
+            // No TFTV (or TFTV random slot returned nothing): show the global vanilla personal pool.
             return TftvConfigBridge.GetVanillaPersonalPool();
         }
     }

@@ -25,10 +25,15 @@ namespace Morgott.Oracle
         public readonly int Level0;
 
         /// <summary>
+        /// The ability the slot held when the wiki opened. Checked before opening the confirm modal and
+        /// before mutating SP/abilities so a soldier switch or outside slot edit cannot slip through.
+        /// </summary>
+        public readonly TacticalAbilityDef CurrentAbility;
+
+        /// <summary>
         /// The ability this slot held before PerkOracle first changed it (from
-        /// <see cref="OriginalPerkStore"/>), or null when nothing is stored / the stored def no longer
-        /// resolves. Purely informational here: the wiki uses it to mark the "default" cell; the swap
-        /// itself treats that cell like any other candidate.
+        /// <see cref="OriginalPerkStore"/> or retroactive TFTV fixed-slot recovery), or null when nothing
+        /// is stored / the stored def no longer resolves.
         /// </summary>
         public readonly TacticalAbilityDef OriginalDef;
 
@@ -39,6 +44,7 @@ namespace Morgott.Oracle
             Slot = slot;
             Module = module;
             Level0 = level0;
+            CurrentAbility = slot != null ? slot.Ability : null;
             OriginalDef = originalDef;
         }
 
@@ -61,6 +67,66 @@ namespace Morgott.Oracle
     public static class PerkSwapper
     {
         /// <summary>
+        /// Verify that <paramref name="ctx"/> still points at the live soldier shown on the progression
+        /// screen, that its slot still belongs to that soldier's personal ability track, and that the slot
+        /// still holds the exact ability captured when the wiki opened. Guards against soldier-switch SP
+        /// corruption and concurrent slot edits. Never throws.
+        /// </summary>
+        public static bool IsContextStillLive(PerkSwapContext ctx)
+        {
+            try
+            {
+                if (ctx == null || !ctx.IsUsable
+                    || (UnityEngine.Object)(object)ctx.CurrentAbility == (UnityEngine.Object)null)
+                {
+                    return false;
+                }
+                if (CharacterField == null)
+                {
+                    return false;
+                }
+                var shown = CharacterField.GetValue(ctx.Module) as GeoCharacter;
+                if (!ReferenceEquals(shown, ctx.Character))
+                {
+                    OracleLog.Debug("[Oracle] PerkSwap context stale: progression module switched characters.");
+                    return false;
+                }
+                AbilityTrack personal = ctx.Character.Progression.PersonalAbilityTrack;
+                AbilityTrackSlot[] slots = personal?.AbilitiesByLevel;
+                if (slots == null)
+                {
+                    return false;
+                }
+                bool slotInTrack = false;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (ReferenceEquals(slots[i], ctx.Slot))
+                    {
+                        slotInTrack = true;
+                        break;
+                    }
+                }
+                if (!slotInTrack)
+                {
+                    OracleLog.Debug("[Oracle] PerkSwap context stale: slot does not belong to character's PersonalAbilityTrack.");
+                    return false;
+                }
+                if (!ReferenceEquals(ctx.Slot.Ability, ctx.CurrentAbility))
+                {
+                    OracleLog.Debug("[Oracle] PerkSwap context stale: slot ability changed ("
+                        + DefName(ctx.CurrentAbility) + " -> " + DefName(ctx.Slot.Ability) + ").");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] PerkSwapper.IsContextStillLive failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Attempt to swap the perk in <paramref name="ctx"/>'s slot to <paramref name="chosenDef"/>.
         /// Returns true only when the swap was actually applied. Runs the pure decision gate first, then
         /// the 5-step write sequence. Never throws.
@@ -69,7 +135,7 @@ namespace Morgott.Oracle
         {
             try
             {
-                if (ctx == null || !ctx.IsUsable || (UnityEngine.Object)(object)chosenDef == (UnityEngine.Object)null)
+                if (!IsContextStillLive(ctx) || (UnityEngine.Object)(object)chosenDef == (UnityEngine.Object)null)
                 {
                     return false;
                 }
@@ -311,8 +377,15 @@ namespace Morgott.Oracle
                               + "); this swap is NOT recorded and the slot will not be revertable.");
                     return;
                 }
+                // When reverting or re-swapping a slot with a recovered original (e.g. a TFTV fixed slot
+                // whose o: was missing or poisoned with a drill), pass that known original so the store
+                // either cleans up on revert or persists the true original cleanly.
+                TacticalAbilityDef effectiveOriginal =
+                    (UnityEngine.Object)(object)ctx.OriginalDef != (UnityEngine.Object)null
+                        ? ctx.OriginalDef
+                        : oldDef;
                 OriginalPerkStore.RecordSwap((int)ctx.Character.Id, ctx.Level0, TrackKey(ctx.Slot),
-                    DefName(oldDef), DefName(chosenDef));
+                    DefName(effectiveOriginal), DefName(chosenDef));
             }
             catch (Exception ex)
             {
@@ -475,7 +548,8 @@ namespace Morgott.Oracle
                     // (member unresolved / TFTV threw). Fail CLOSED — an unknown safety answer counts
                     // exactly like "yes, this swap would break an acquired drill", so one exception
                     // inside TFTV can never let a dangerous swap through.
-                    _currentIsAcquiredDrill = _drills.Contains(_currentDef)
+                    bool currentIsDrill = _drills.Contains(_currentDef) || TftvDrillsBridge.IsDrill(_currentDef);
+                    _currentIsAcquiredDrill = currentIsDrill
                         ? TftvDrillsBridge.CharacterHasDrill(ctx.Character, _currentDef)
                         : false;
                     _removalBreaksAcquiredDrill = TftvDrillsBridge.WouldBreakWeaponProficiencyRequirement(
@@ -625,6 +699,8 @@ namespace Morgott.Oracle
         // same shadow/persist split as the soldier pool (_currentFactionPoints:231, _startingFactionPoints:219,
         // committed absolutely to _phoenixFaction.Skillpoints:378). AccessTools.Field is cached once; null
         // (game update renamed the field) degrades to persisted-only behavior, logged.
+        private static readonly FieldInfo CharacterField =
+            AccessTools.Field(typeof(UIModuleCharacterProgression), "_character");
         private static readonly FieldInfo CurrentSkillPointsField =
             AccessTools.Field(typeof(UIModuleCharacterProgression), "_currentSkillPoints");
         private static readonly FieldInfo StartingSkillPointsField =

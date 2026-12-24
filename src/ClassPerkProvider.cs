@@ -295,7 +295,14 @@ namespace Morgott.Oracle
         public static AbilityTrackSlot[] GetPersonalTrackSlots(SpecializationDef spec, GeoCharacter viewer,
             out string source)
         {
+            return GetPersonalTrackSlots(spec, viewer, out source, out _);
+        }
+
+        public static AbilityTrackSlot[] GetPersonalTrackSlots(SpecializationDef spec, GeoCharacter viewer,
+            out string source, out GeoCharacter representative)
+        {
             source = "none";
+            representative = null;
             try
             {
                 if ((UnityEngine.Object)(object)spec == (UnityEngine.Object)null)
@@ -318,6 +325,7 @@ namespace Morgott.Oracle
                 if (own != null)
                 {
                     source = "runtime:viewer";
+                    representative = viewer;
                     return own;
                 }
 
@@ -340,6 +348,7 @@ namespace Morgott.Oracle
                     if (slots != null)
                     {
                         source = "runtime:roster";
+                        representative = c;
                         return slots;
                     }
                 }

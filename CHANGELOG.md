@@ -4,6 +4,54 @@ All notable changes to Oracle are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.2] - 2026-12-24
+
+### Fixed
+- **Reverting TFTV Drills back to original Faction and Special Class perks** (thanks to
+  Mihai_Stefan37 on Steam Workshop):
+  - Oracle now hooks TFTV's `DrillsUI.TryPerformSwap` directly (independent of mod load
+    order) to record the slot's true original perk before TFTV replaces it, and never
+    baselines a drill (including legacy Snap Brace) as an original perk.
+  - For existing saves where a TFTV fixed slot (Faction 1/2 or Class 1/2) was already
+    replaced with a drill, Oracle recovers the soldier's original fixed perk using their
+    birth faction (`OriginalFactionDef`) and class (including TFTV's new perks such as
+    *Amplify Pain* and *Resurrect*), while keeping Mercenaries and Project Osiris
+    operatives guarded against false recovery.
+  - Fixed slots under TFTV no longer fall back to the vanilla personal pool (preventing
+    unrelated perks and internal TFTV abilities from appearing in fixed slots or rolled
+    highlights).
+  - Project Osiris resurrection now migrates matching swap history to the new body and
+    marks the resurrected body so fixed-slot fallback never guesses over custom Osiris
+    tracks.
+- **Swap state & persistence safety**:
+  - Switching soldiers while the Perk Wiki is open now closes the wiki and validates
+    soldier/slot ownership before confirming or executing a swap, preventing SP charges
+    against the wrong operative.
+  - If the swap confirmation dialog cannot open, Oracle now aborts cleanly instead of
+    applying the swap unconfirmed.
+  - *Operative Reconditioning* stays registered in the research DB when *Perk Swap* is
+    toggled off (without triggering false "available research" notifications), preserving
+    completed/queued progress and letting mid-campaign toggles work immediately. Its
+    research tooltip now shows the full description.
+  - Marked `CanSafelyDisable => false` (matching TFTV) with defensive cleanup on disable.
+- **TFTV UI & modal polish**:
+  - Ordered Oracle's confirmation modal patch after TFTV so TFTV's drill confirmation
+    handler no longer overwrites headers/colors/descriptions on Oracle swaps, and added
+    a localized warning when taking a drill resets stamina to 0.
+  - Deduplicated *Shielded Riposte* in the Class Wiki drills row, showed the missing
+    Training Facility reason on locked drills, localized class requirement names, kept
+    Class Wiki Row 3 from showing a soldier's drill as the class's fixed perk, and
+    re-clamped the panel to the screen when expanding random-perk flyouts.
+  - Scoped subclass-picker cancel hooks to `ModalType.DualClassPicker` so Esc/RMB and
+    Cancel on the swap confirmation modal work cleanly, and skipped wiki RMB/Cancel
+    capture when *Perk Wiki* is disabled.
+- **Event previews & localization**:
+  - Event outcome tooltips now reuse the native tooltip template and rebuild cleanly if
+    their root canvas changes; empty diplomatic objective `EventID` entries are skipped;
+    the `Weird` story counter maps to the existing narrative.
+  - Clarified *Perk Swap*, *Swap Skill-Point Cost*, and *Allow Re-Swapping Drills*
+    descriptions across all 8 languages.
+
 ## [1.7.1] - 2026-12-01
 
 ### Fixed

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HarmonyLib;
 using PhoenixPoint.Modding;
 
 namespace Morgott.Oracle
@@ -41,6 +42,8 @@ namespace Morgott.Oracle
         public override void Init()
         {
             OriginalPerkStore.Clear();
+            // Retry optional TFTV dynamic patches once all mods are enabled (handles Oracle loading before TFTV).
+            TftvDrillsBridge.ApplyOptionalPatches(OracleMain.Instance?.HarmonyInstance as Harmony);
         }
 
         /// <summary>

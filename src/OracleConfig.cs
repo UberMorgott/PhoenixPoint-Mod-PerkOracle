@@ -80,7 +80,8 @@ namespace Morgott.Oracle
 
         /// <summary>
         /// When true, left-clicking a candidate perk in the wiki replaces the soldier's learned perk
-        /// in that slot with the clicked one (free, instant). Default OFF: the wiki is view-only.
+        /// in that slot with the clicked one (subject to the research and skill-point settings below).
+        /// Default OFF: the wiki is view-only.
         /// </summary>
         public bool AllowPerkSwap = false;
 
@@ -102,8 +103,9 @@ namespace Morgott.Oracle
         public bool PerkSwapCostsResources = true;
 
         /// <summary>
-        /// Skill-point cost of a single perk swap when <see cref="PerkSwapCostsResources"/> is on. Default 50.
-        /// Values &lt;= 0 are treated as free. Read live, so a change applies on the next swap.
+        /// Skill-point cost of a normal perk swap when <see cref="PerkSwapCostsResources"/> is on. Default 50.
+        /// Values &lt;= 0 make normal perk swaps free (TFTV drill swaps still use TFTV's own drill cost while
+        /// costs are on). Read live, so a change applies on the next swap.
         /// </summary>
         public int PerkSwapSkillPointCost = 50;
 
@@ -118,9 +120,10 @@ namespace Morgott.Oracle
         public bool IgnoreDrillRequirements = false;
 
         /// <summary>
-        /// When true, a drill the soldier has already acquired may be swapped back to a normal perk or to
-        /// another drill — something TFTV itself does not allow. Default OFF. Dead without TFTV.
-        /// Never lifts the acquired-drill proficiency guard (that stays a hard deny).
+        /// Reverting a drill back to the slot's original perk does not require this setting (still subject
+        /// to normal swap rules). When true, a drill the soldier has already acquired may also be swapped to
+        /// other perks or to another drill — something TFTV itself does not allow. Default OFF. Dead without
+        /// TFTV. Never lifts the acquired-drill proficiency guard (that stays a hard deny).
         /// </summary>
         public bool AllowDrillReSwap = false;
 
@@ -191,7 +194,7 @@ namespace Morgott.Oracle
                     field.GetText = () => Loc.Get("ORACLE_AllowPerkSwap", "Perk Swap");
                     field.GetDescription = () => Loc.Get(
                         "ORACLE_AllowPerkSwap_DESCRIPTION",
-                        "Left-click a perk in the wiki to swap the soldier's learned perk for it, for free.");
+                        "Left-click a perk in the wiki to swap the soldier's learned perk for it. May require research and skill points depending on the settings below.");
                 }
                 else if (field.ID == nameof(RequirePerkSwapResearch))
                 {
@@ -212,7 +215,7 @@ namespace Morgott.Oracle
                     field.GetText = () => Loc.Get("ORACLE_PerkSwapSkillPointCost", "Swap Skill-Point Cost");
                     field.GetDescription = () => Loc.Get(
                         "ORACLE_PerkSwapSkillPointCost_DESCRIPTION",
-                        "How many skill points a perk swap costs when \"Swap Costs Skill Points\" is on. Set to 0 for free swaps.");
+                        "How many skill points a normal perk swap costs when \"Swap Costs Skill Points\" is on. Set to 0 for free normal perk swaps (TFTV drill swaps still use TFTV's own drill cost while costs are on).");
                 }
                 else if (field.ID == nameof(IgnoreDrillRequirements))
                 {
@@ -226,7 +229,7 @@ namespace Morgott.Oracle
                     field.GetText = () => Loc.Get("ORACLE_AllowDrillReSwap", "Allow Re-Swapping Drills (TFTV)");
                     field.GetDescription = () => Loc.Get(
                         "ORACLE_AllowDrillReSwap_DESCRIPTION",
-                        "TFTV only. When on, a drill the soldier already has can be swapped back to a normal perk or to another drill. No effect without TFTV.");
+                        "TFTV only. Reverting a drill back to the slot's original perk does not require this setting (still subject to normal swap rules). When on, a drill can also be swapped to other perks or another drill. No effect without TFTV.");
                 }
                 else if (field.ID == nameof(EnableDebugLogging))
                 {

@@ -1,11 +1,16 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using HarmonyLib;
+using PhoenixPoint.Common.Entities;
+using PhoenixPoint.Common.Entities.Characters;
 using PhoenixPoint.Common.Entities.GameTagsTypes;
 using PhoenixPoint.Geoscape.Entities;
+using PhoenixPoint.Geoscape.Levels;
 using PhoenixPoint.Geoscape.Levels.Factions;
+using PhoenixPoint.Geoscape.View.ViewModules;
 using PhoenixPoint.Tactical.Entities.Abilities;
 
 namespace Morgott.Oracle
@@ -80,7 +85,11 @@ namespace Morgott.Oracle
         private static readonly HashSet<string> Faulted = new HashSet<string>(StringComparer.Ordinal);
 
         private static FieldInfo _drillsField;                 // DrillsDefs.Drills : List<TacticalAbilityDef>
+        private static FieldInfo _snapBraceLegacyField;        // DrillsDefs._snapBraceLegacy (save-compat legacy drill)
         private static FieldInfo _conditionsField;             // DrillsUnlock.DrillUnlockConditions (private static)
+        private static FieldInfo _uiCharacterField;            // UIModuleCharacterProgression._character
+        private static FieldInfo _osirisCandidateIdField;      // TFTVProjectOsiris.IdProjectOsirisCandidate
+        private static FieldInfo _osirisNewBodyIdField;        // TFTVProjectOsiris.NewBodyGeoID
         private static MethodInfo _getAvailableDrills;
         private static MethodInfo _isDrillUnlocked;
         private static MethodInfo _characterHasDrill;
@@ -144,8 +153,32 @@ namespace Morgott.Oracle
                 if (drills == null)
                 {
                     Fault("DrillsDefs.Drills", "field did not hold a List<TacticalAbilityDef>");
+                    return null;
                 }
-                return drills;
+                // Deduplicate by reference (TFTV's CreateDrills registers _shieldedRiposte twice).
+                var deduped = new List<TacticalAbilityDef>(drills.Count);
+                for (int i = 0; i < drills.Count; i++)
+                {
+                    TacticalAbilityDef d = drills[i];
+                    if ((UnityEngine.Object)(object)d == (UnityEngine.Object)null)
+                    {
+                        continue;
+                    }
+                    bool seen = false;
+                    for (int j = 0; j < deduped.Count; j++)
+                    {
+                        if (ReferenceEquals(deduped[j], d))
+                        {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen)
+                    {
+                        deduped.Add(d);
+                    }
+                }
+                return deduped;
             }
             catch (Exception ex)
             {
@@ -186,15 +219,19 @@ namespace Morgott.Oracle
         }
 
         /// <summary>
-        /// True when <paramref name="ability"/> is one of TFTV's drills. Reference-matched against the
-        /// LIVE <c>DrillsDefs.Drills</c> list, so drills TFTV adds/renames/removes are picked up with no
-        /// code change and nothing is hardcoded. False when TFTV is absent.
+        /// True when <paramref name="ability"/> is one of TFTV's drills (including the save-compat
+        /// <c>_snapBraceLegacy</c> def, which TFTV removes from <c>DrillsDefs.Drills</c> so it is not
+        /// offered as a new choice). Reference-matched against live TFTV defs. False when TFTV is absent.
         /// </summary>
         public static bool IsDrill(TacticalAbilityDef ability)
         {
             if (ability == null || !DrillsAvailable)
             {
                 return false;
+            }
+            if (ReferenceEquals(SnapBraceLegacy(), ability))
+            {
+                return true;
             }
             List<TacticalAbilityDef> drills = AllDrills;
             for (int i = 0; i < drills.Count; i++)
@@ -205,6 +242,52 @@ namespace Morgott.Oracle
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// True when <paramref name="defName"/> matches a live TFTV drill (including legacy
+        /// <c>_snapBraceLegacy</c>). Used by <see cref="OriginalPerkStore"/> so drills are never
+        /// baselined as original perks and poisoned <c>o:&lt;drill&gt;</c> entries are recognized.
+        /// </summary>
+        public static bool IsDrillName(string defName)
+        {
+            if (string.IsNullOrEmpty(defName) || !DrillsAvailable)
+            {
+                return false;
+            }
+            TacticalAbilityDef legacy = SnapBraceLegacy();
+            if ((UnityEngine.Object)(object)legacy != (UnityEngine.Object)null
+                && string.Equals(legacy.name, defName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            List<TacticalAbilityDef> drills = AllDrills;
+            for (int i = 0; i < drills.Count; i++)
+            {
+                TacticalAbilityDef d = drills[i];
+                if ((UnityEngine.Object)(object)d != (UnityEngine.Object)null
+                    && string.Equals(d.name, defName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static TacticalAbilityDef SnapBraceLegacy()
+        {
+            if (_snapBraceLegacyField == null)
+            {
+                return null;
+            }
+            try
+            {
+                return _snapBraceLegacyField.GetValue(null) as TacticalAbilityDef;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>TFTV's own unlock check for one drill; false when unavailable.</summary>
@@ -402,6 +485,7 @@ namespace Morgott.Oracle
                 // :53 /:90 /:144 /:155 /:241 /:330) so a future TFTV overload cannot make the
                 // name-only lookup throw AmbiguousMatchException and take the whole bridge down.
                 _drillsField = AccessTools.Field(tDefs, "Drills");
+                _snapBraceLegacyField = AccessTools.Field(tDefs, "_snapBraceLegacy");
                 _conditionsField = AccessTools.Field(tUnlock, "DrillUnlockConditions");
                 _getAvailableDrills = AccessTools.Method(tUnlock, "GetAvailableDrills",
                     new[] { typeof(GeoPhoenixFaction), typeof(GeoCharacter) });
@@ -695,6 +779,228 @@ namespace Morgott.Oracle
                 OracleLog.Debug("[Oracle] drill condition member '" + name + "' read failed: " + ex.Message);
                 return null;
             }
+        }
+
+        // ---- optional dynamic Harmony patches into TFTV (absent => clean no-op) -----------------
+
+        private static bool _tryPerformSwapPatched;
+        private static bool _osirisCleanUpPatched;
+
+        /// <summary>
+        /// Reset dynamic-patch flags after <c>Harmony.UnpatchAll</c> in <c>OnModDisabled</c> so a
+        /// re-enable in the same process can re-apply the optional TFTV patches.
+        /// </summary>
+        internal static void ResetOptionalPatchState()
+        {
+            _tryPerformSwapPatched = false;
+            _osirisCleanUpPatched = false;
+        }
+
+        /// <summary>
+        /// Apply optional dynamic patches targeting TFTV methods (DrillsUI.TryPerformSwap capture and
+        /// Project Osiris body-swap history migration). Idempotent per target method so calling from
+        /// both <c>OnModEnabled</c> and <c>OracleGeoscapeMod.Init</c> handles either mod load order.
+        /// Safe no-op when TFTV is absent or changed.
+        /// </summary>
+        internal static void ApplyOptionalPatches(Harmony harmony)
+        {
+            if (harmony == null)
+            {
+                return;
+            }
+            PatchDrillsTryPerformSwap(harmony);
+            PatchProjectOsirisCleanUp(harmony);
+        }
+
+        private static void PatchDrillsTryPerformSwap(Harmony harmony)
+        {
+            if (_tryPerformSwapPatched)
+            {
+                return;
+            }
+            try
+            {
+                Type tUi = AccessTools.TypeByName("TFTV.TFTVDrills.DrillsUI");
+                if (tUi == null)
+                {
+                    return;
+                }
+                MethodInfo target = AccessTools.Method(tUi, "TryPerformSwap", new[]
+                {
+                    typeof(UIModuleCharacterProgression), typeof(AbilityTrackSlot),
+                    typeof(TacticalAbilityDef), typeof(TacticalAbilityDef), typeof(int),
+                });
+                if (target == null)
+                {
+                    OracleLog.Debug("[Oracle] TFTV DrillsUI.TryPerformSwap not found; skipping swap-capture patch.");
+                    return;
+                }
+                _uiCharacterField = AccessTools.Field(typeof(UIModuleCharacterProgression), "_character");
+                MethodInfo postfix = AccessTools.Method(typeof(TftvDrillsBridge), nameof(TryPerformSwapPostfix));
+                harmony.Patch(target, postfix: new HarmonyMethod(postfix));
+                _tryPerformSwapPatched = true;
+                OracleLog.Debug("[Oracle] Patched TFTV DrillsUI.TryPerformSwap for original-perk capture.");
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] PatchDrillsTryPerformSwap failed: " + ex.Message);
+            }
+        }
+
+        private static void TryPerformSwapPostfix(UIModuleCharacterProgression ui, AbilityTrackSlot slot,
+            TacticalAbilityDef original, TacticalAbilityDef replacement)
+        {
+            try
+            {
+                if ((UnityEngine.Object)(object)ui == (UnityEngine.Object)null
+                    || slot == null
+                    || (UnityEngine.Object)(object)original == (UnityEngine.Object)null
+                    || (UnityEngine.Object)(object)replacement == (UnityEngine.Object)null)
+                {
+                    return;
+                }
+                // Confirm the swap actually succeeded before touching OriginalPerkStore.
+                if (!ReferenceEquals(slot.Ability, replacement))
+                {
+                    return;
+                }
+                var character = _uiCharacterField?.GetValue(ui) as GeoCharacter;
+                if (character?.Progression?.Abilities == null
+                    || !character.Progression.Abilities.Contains(replacement))
+                {
+                    return;
+                }
+                AbilityTrack track = slot.AbilityTrack;
+                int level = track != null ? track.GetAbilityLevel(slot) : 0;
+                int level0 = level - 1;
+                if (level0 < 0)
+                {
+                    return;
+                }
+                OriginalPerkStore.RecordSwap((int)character.Id, level0, PerkSwapper.TrackKey(slot),
+                    original.name, replacement.name, IsDrillName);
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] TryPerformSwapPostfix failed: " + ex.Message);
+            }
+        }
+
+        private static void PatchProjectOsirisCleanUp(Harmony harmony)
+        {
+            if (_osirisCleanUpPatched)
+            {
+                return;
+            }
+            try
+            {
+                Type tOsiris = AccessTools.TypeByName("TFTV.TFTVProjectOsiris");
+                if (tOsiris == null)
+                {
+                    return;
+                }
+                MethodInfo target = AccessTools.Method(tOsiris, "ProjectOsirisCleanUp",
+                    new[] { typeof(GeoLevelController) });
+                _osirisCandidateIdField = AccessTools.Field(tOsiris, "IdProjectOsirisCandidate");
+                _osirisNewBodyIdField = AccessTools.Field(tOsiris, "NewBodyGeoID");
+                if (target == null || _osirisCandidateIdField == null || _osirisNewBodyIdField == null)
+                {
+                    OracleLog.Debug("[Oracle] TFTVProjectOsiris cleanup/fields not found; skipping history-migration patch.");
+                    return;
+                }
+                MethodInfo prefix = AccessTools.Method(typeof(TftvDrillsBridge), nameof(ProjectOsirisCleanUpPrefix));
+                harmony.Patch(target, prefix: new HarmonyMethod(prefix));
+                _osirisCleanUpPatched = true;
+                OracleLog.Debug("[Oracle] Patched TFTVProjectOsiris.ProjectOsirisCleanUp for history migration.");
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] PatchProjectOsirisCleanUp failed: " + ex.Message);
+            }
+        }
+
+        private static void ProjectOsirisCleanUpPrefix(GeoLevelController controller)
+        {
+            try
+            {
+                if (_osirisNewBodyIdField == null)
+                {
+                    return;
+                }
+                object newObj = _osirisNewBodyIdField.GetValue(null);
+                if (!(newObj is GeoTacUnitId newGeoId))
+                {
+                    return;
+                }
+                int newId = newGeoId;
+                if (newId <= 0)
+                {
+                    return;
+                }
+                // Always persist exclusion on the Osiris new body even when no swap history migrated:
+                // TFTV removes OCPProduct_GameTagDef after cleanup, so tag inspection alone would fail on reload.
+                OriginalPerkStore.MarkFixedRecoveryExcluded(newId);
+
+                if ((UnityEngine.Object)(object)controller == (UnityEngine.Object)null
+                    || controller.PhoenixFaction?.Soldiers == null
+                    || _osirisCandidateIdField == null)
+                {
+                    return;
+                }
+                object oldObj = _osirisCandidateIdField.GetValue(null);
+                if (!(oldObj is GeoTacUnitId oldGeoId))
+                {
+                    return;
+                }
+                int oldId = oldGeoId;
+                if (oldId <= 0 || oldId == newId)
+                {
+                    return;
+                }
+                GeoCharacter newBody = controller.PhoenixFaction.Soldiers
+                    .FirstOrDefault(s => s != null && (int)s.Id == newId);
+                if (newBody?.Progression == null)
+                {
+                    return;
+                }
+                int migrated = OriginalPerkStore.MigrateCharacterHistory(oldId, newId,
+                    (level0, trackKey) => GetCharacterSlotAbilityName(newBody.Progression, level0, trackKey),
+                    IsDrillName);
+                if (migrated > 0)
+                {
+                    OracleLog.Debug("[Oracle] Project Osiris migrated " + migrated
+                        + " original-perk entries (" + oldId + " -> " + newId + ").");
+                }
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] ProjectOsirisCleanUpPrefix failed: " + ex.Message);
+            }
+        }
+
+        private static string GetCharacterSlotAbilityName(CharacterProgression progression, int level0, string trackKey)
+        {
+            if (progression == null || level0 < 0)
+            {
+                return null;
+            }
+            foreach (AbilityTrack track in progression.AbilityTracks)
+            {
+                if (track == null || track.AbilitiesByLevel == null)
+                {
+                    continue;
+                }
+                if (!string.Equals(track.Source.ToString(), trackKey ?? string.Empty, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (level0 < track.AbilitiesByLevel.Length)
+                {
+                    TacticalAbilityDef def = track.AbilitiesByLevel[level0]?.Ability;
+                    return (UnityEngine.Object)(object)def != (UnityEngine.Object)null ? def.name : null;
+                }
+            }
+            return null;
         }
     }
 }

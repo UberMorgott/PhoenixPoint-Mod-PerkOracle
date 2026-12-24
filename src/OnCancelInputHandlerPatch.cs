@@ -27,7 +27,7 @@ namespace Morgott.Oracle
     internal static class OnCancelInputHandlerPatch
     {
         // Private GeoCharacter field on the module = the soldier currently shown.
-        private static readonly FieldInfo CharacterField =
+        internal static readonly FieldInfo CharacterField =
             AccessTools.Field(typeof(UIModuleCharacterProgression), "_character");
 
         private static bool Prefix(UIModuleCharacterProgression __instance, ref bool __result)
@@ -49,6 +49,12 @@ namespace Morgott.Oracle
                     PerkWikiPanel.Close();
                     __result = true;
                     return false;
+                }
+
+                // Feature disabled -> never hit-test or consume Esc/RMB.
+                if (!OracleMain.EnablePerkWiki)
+                {
+                    return true;
                 }
 
                 // Resolve the shown soldier once; used by the Mutoid gate and the swap context below.
@@ -73,8 +79,9 @@ namespace Morgott.Oracle
 
                 // The pool itself stays exactly what it always was (ResolveForSlot is memoized per
                 // (level0, className) and also feeds RolledPoolMembership, so it must not be polluted).
-                // Drills and the stored original are appended HERE, on a private copy, for this one wiki.
-                TacticalAbilityDef originalDef = ResolveStoredOriginal(character, cell.TrackSlot, level0);
+                // Drills and the stored (or retroactively recovered fixed-slot) original are appended
+                // HERE, on a private copy, for this one wiki.
+                TacticalAbilityDef originalDef = ResolveStoredOriginal(character, cell.TrackSlot, level0, className);
                 List<TacticalAbilityDef> defs = AppendExtraCandidates(
                     PerkWikiPool.ResolveForSlot(level0, className), character, originalDef);
                 if (defs == null || defs.Count == 0)
@@ -119,6 +126,10 @@ namespace Morgott.Oracle
         {
             try
             {
+                if (pool == null)
+                {
+                    pool = new List<TacticalAbilityDef>();
+                }
                 List<TacticalAbilityDef> extra = null;
 
                 if (TftvDrillsBridge.DrillsAvailable)
@@ -175,16 +186,14 @@ namespace Morgott.Oracle
 
         /// <summary>
         /// The ability this slot held before it was first changed, resolved against the LIVE def
-        /// repository. The wiki BASELINES the slot on the way in (<see cref="OriginalPerkStore.ObserveSlot"/>):
-        /// a personal slot is a random roll with no def-level default anywhere (AbilityTrack.cs
-        /// CreatePersonalAbilityTrack — the roll is only ever persisted in the save's own
-        /// AbilitiesByLevel), so the first sighting is the ONLY thing that can serve as its default. That
-        /// is also what makes a slot changed by TFTV's own DrillSwapUI revertable, not just one PerkOracle
-        /// wrote itself. Null when the slot is already at its baseline or the stored def no longer exists
-        /// (renamed/removed by a content update — the entry is left on disk untouched). Never throws.
+        /// repository. The wiki BASELINES the slot on the way in (<see cref="OriginalPerkStore.ObserveSlot"/>;
+        /// drills are never baselined). When no valid stored original exists on a TFTV FIXED slot (e.g.
+        /// a drill taken via TFTV's UI on an older save before v1.7.2), retroactively recover the slot's
+        /// fixed perk from TFTV's faction/class table (guarded against Mercenaries and Project Osiris
+        /// soldiers whose personal tracks are custom-authored). Never throws.
         /// </summary>
         private static TacticalAbilityDef ResolveStoredOriginal(GeoCharacter character, AbilityTrackSlot slot,
-            int level0)
+            int level0, string className)
         {
             try
             {
@@ -197,7 +206,32 @@ namespace Morgott.Oracle
                 OriginalPerkStore.ObserveSlot((int)character.Id, level0, trackKey, slot.Ability.name);
                 string originalName = OriginalPerkStore.GetOriginalDefName(
                     (int)character.Id, level0, trackKey, slot.Ability.name);
-                return TftvConfigBridge.ResolveDefByName(originalName);
+
+                bool allowFixedRecovery = TftvConfigBridge.Available
+                    && !TftvConfigBridge.IsSlotRandom(level0)
+                    && TftvConfigBridge.CanRecoverTftvFixedSlot(character);
+
+                return PerkSwapDecision.ResolveOriginalOrFixedFallback(
+                    originalName,
+                    name =>
+                    {
+                        TacticalAbilityDef resolved = TftvConfigBridge.ResolveDefByName(name);
+                        return (UnityEngine.Object)(object)resolved != (UnityEngine.Object)null ? resolved : null;
+                    },
+                    currentIsDrill: TftvDrillsBridge.IsDrill(slot.Ability),
+                    allowFixedRecovery: allowFixedRecovery,
+                    resolveFixedFallback: () =>
+                    {
+                        string factionKey = character.OriginalFactionDef?.GetPPName();
+                        if (TftvConfigBridge.TryGetTftvFixedPerk(level0, className, factionKey,
+                                out TacticalAbilityDef fixedDef)
+                            && (UnityEngine.Object)(object)fixedDef != (UnityEngine.Object)null
+                            && !ReferenceEquals(fixedDef, slot.Ability))
+                        {
+                            return fixedDef;
+                        }
+                        return null;
+                    });
             }
             catch (Exception ex)
             {
@@ -333,6 +367,61 @@ namespace Morgott.Oracle
             {
                 // className only gates the optional class blacklist; null => show the full pool.
                 return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Close any open perk wiki (and clear stale swap confirmation state) whenever the progression screen
+    /// switches to another soldier or resets progression, preventing a stale <see cref="PerkSwapContext"/>
+    /// from mutating the wrong soldier's SP shadows.
+    /// </summary>
+    [HarmonyPatch(typeof(UIModuleCharacterProgression), nameof(UIModuleCharacterProgression.SetCharacterProgression))]
+    internal static class CharacterProgressionSwitchPatch
+    {
+        private static void Prefix(UIModuleCharacterProgression __instance, out GeoCharacter __state)
+        {
+            __state = null;
+            try
+            {
+                __state = OnCancelInputHandlerPatch.CharacterField?.GetValue(__instance) as GeoCharacter;
+            }
+            catch
+            {
+                // Best-effort snapshot; null forces close on Postfix if a wiki is open.
+            }
+        }
+
+        private static void Postfix(UIModuleCharacterProgression __instance, GeoCharacter __state)
+        {
+            try
+            {
+                if (!PerkWikiPanel.IsOpen && !SwapConfirmModal.Pending)
+                {
+                    return;
+                }
+                var after = OnCancelInputHandlerPatch.CharacterField?.GetValue(__instance) as GeoCharacter;
+                bool characterChanged = after == null || !ReferenceEquals(__state, after);
+                PerkSwapContext activeSwap = PerkWikiPanel.ActiveSwapContext;
+                bool swapStale = activeSwap != null && !PerkSwapper.IsContextStillLive(activeSwap);
+                if (!characterChanged && !swapStale)
+                {
+                    // Same soldier re-entering UIStateEditSoldier (e.g. SwapConfirmModal Cancel):
+                    // keep the open wiki intact so SetModalBlocked(false) restores it seamlessly.
+                    return;
+                }
+                if (PerkWikiPanel.IsOpen)
+                {
+                    PerkWikiPanel.Close();
+                }
+                if (SwapConfirmModal.Pending)
+                {
+                    SwapConfirmModal.Clear();
+                }
+            }
+            catch (Exception ex)
+            {
+                OracleLog.Debug("[Oracle] SetCharacterProgression postfix failed: " + ex.Message);
             }
         }
     }

@@ -37,7 +37,16 @@ namespace Morgott.Oracle
                 return false;
             }
 
-            return TagPresent(abilityDef) || PoolMember(abilityDef, level0, className);
+            // Installed TFTV drills can inherit PersonalProgressionTag from their cloned source def;
+            // they are never members of the rolled personal-perk pool.
+            if (TftvDrillsBridge.IsDrill(abilityDef))
+            {
+                return false;
+            }
+
+            bool tagPresent = TagPresent(abilityDef);
+            return PerkSwapDecision.IsRolledPoolMember(
+                false, tagPresent, !tagPresent && PoolMember(abilityDef, level0, className));
         }
 
         /// <summary>
