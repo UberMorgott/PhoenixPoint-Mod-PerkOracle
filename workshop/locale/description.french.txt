@@ -17,6 +17,7 @@
 [*]Faites un clic droit sur un emplacement de perk personnel tiré au sort pour choisir un remplaçant.
 [*]Chaque échange passe par la fenêtre de confirmation du jeu et affiche le prix exact en points de compétence avant tout prélèvement.
 [*]Rétablissez à tout moment le perk d'origine d'un emplacement : l'original est enregistré par campagne dans la sauvegarde et suit celle-ci.
+[*][b]Liste complète des perks personnels[/b] (désactivé par défaut, nécessite Échange de perk) : ouvre l'échange sur tous les emplacements personnels — y compris les emplacements fixes de faction/classe de TFTV et ceux définis par des mods comme Personal Perk Selection — avec la liste complète des perks personnels (vanilla ou TFTV).
 [/list]
 
 [h1]Drills de TFTV[/h1]

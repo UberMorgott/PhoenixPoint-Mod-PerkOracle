@@ -17,6 +17,7 @@
 [*]Rechtsklick auf einen ausgewürfelten persönlichen Perk-Slot, um einen Ersatz zu wählen.
 [*]Jeder Tausch läuft über das Bestätigungsfenster des Spiels und nennt den genauen Preis in Fähigkeitspunkten, bevor er abgebucht wird.
 [*]Setze einen Slot jederzeit auf seinen ursprünglichen Perk zurück; das Original wird pro Kampagne im Spielstand vermerkt und wandert mit ihm mit.
+[*][b]Voller persönlicher Perk-Pool[/b] (standardmäßig deaktiviert, erfordert Perk-Tausch): ermöglicht den Tausch in allen persönlichen Slots — einschließlich fester TFTV-Fraktions-/Klassen-Slots und Slots aus Mods wie Personal Perk Selection — aus der vollständigen Vanilla- oder TFTV-Liste persönlicher Perks.
 [/list]
 
 [h1]TFTV-Drills[/h1]

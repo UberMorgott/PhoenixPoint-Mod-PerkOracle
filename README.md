@@ -30,7 +30,7 @@ An in-game advisor for Phoenix Point that surfaces information the game normally
 - **Subclass preview** — picking a soldier's second class confirms with that subclass's perks shown, and lets you preview the subclasses you weren't offered (including unresearched, shown greyed out).
 - **Event outcome preview** — hover a geoscape event answer to see its outcome (resources, reputation, soldier HP/stamina, items, sites revealed) before you pick it; accurate under TFTV. Shown only when the event actually offers a choice (2+ options).
 - **Dismantle yield** — item tooltips (equip, geoscape, tactical, mutation) show a native "DISMANTLE" row with the resources you recover by scrapping.
-- **Optional perk swap** — off by default; left-click a wiki perk to swap a soldier's learned perk in that slot for another existing one (spends skill points, optionally gated behind an in-game research).
+- **Optional perk swap** — off by default; left-click a wiki perk to swap a soldier's learned perk in that slot for another existing one (spends skill points, optionally gated behind an in-game research, with an optional full personal perk pool toggle for all personal slots).
 
 ## Settings (in-game Mods menu)
 
@@ -48,6 +48,9 @@ Listed in menu order. Boolean fields are toggles, the color is a picker, and the
 | `RequirePerkSwapResearch` | `true` | Gate swapping behind the "Operative Reconditioning" research (which exists only while swap is on) |
 | `PerkSwapCostsResources` | `true` | A swap spends skill points; blocked if the soldier can't afford it |
 | `PerkSwapSkillPointCost` | `50` | Skill-point cost per swap (0 = free) |
+| `AllowFullPersonalPerkPool` | `false` | Requires `AllowPerkSwap`; expand swap candidates to the full vanilla/TFTV personal perk pool and allow swapping any personal slot (including fixed TFTV faction/class slots and slots set by mods like Personal Perk Selection) |
+| `IgnoreDrillRequirements` | `false` | TFTV only; allow swapping a drill without meeting its level, research, weapon proficiency, or Training Facility requirements |
+| `AllowDrillReSwap` | `false` | TFTV only; allow swapping an already-acquired drill to other perks or another drill (reverting to the slot's original perk does not require this) |
 | `EnableDebugLogging` | `false` | Write Oracle diagnostic lines to the player log |
 
 ## Installation

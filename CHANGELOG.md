@@ -4,6 +4,17 @@ All notable changes to Oracle are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.3] - 2026-12-27
+
+### Added
+- **Optional `AllowFullPersonalPerkPool` setting** (*Full Personal Perk Pool*, off by
+  default, requires *Perk Swap*; thanks to OverkillEngine):
+  - Expands Perk Swap candidates to the full vanilla or TFTV personal perk pool and
+    allows swapping any personal perk slot — including TFTV's fixed faction/class slots
+    and slots set by mods such as *Personal Perk Selection*.
+  - Preserves untouched fixed-slot isolation on peek, keeps original-perk revert working
+    even if toggled back off, and maintains Mutoid and class-row guards.
+
 ## [1.7.2] - 2026-12-24
 
 ### Fixed

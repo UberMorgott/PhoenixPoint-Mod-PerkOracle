@@ -17,6 +17,7 @@
 [*]Kliknij prawym przyciskiem slot wylosowanego perka osobistego, aby wybrać zamiennik.
 [*]Każda wymiana przechodzi przez okno potwierdzenia samej gry i pokazuje dokładny koszt w punktach umiejętności przed pobraniem.
 [*]W dowolnej chwili przywrócisz slotowi pierwotny perk: oryginał zapisywany jest osobno dla każdej kampanii w stanie gry i podróżuje razem z zapisem.
+[*][b]Pełna pula perków osobistych[/b] (domyślnie wyłączona, wymaga Wymiany perka): otwiera wymianę we wszystkich slotach osobistych — w tym w stałych slotach frakcji/klasy z TFTV oraz slotach ustawionych przez mody takie jak Personal Perk Selection — z pełnej listy perków osobistych (podstawowych lub TFTV).
 [/list]
 
 [h1]Drille TFTV[/h1]

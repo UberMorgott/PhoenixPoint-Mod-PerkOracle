@@ -17,6 +17,7 @@
 [*]Right-click a rolled personal perk slot to choose a replacement.
 [*]Every swap uses the game's confirmation dialog and shows the exact skill-point price before charging it.
 [*]Revert a slot to its original perk at any time; the original is recorded per campaign in the savegame and travels with the save.
+[*][b]Full Personal Perk Pool[/b] (off by default, requires Perk Swap): opens swapping on all personal slots — including fixed TFTV faction/class slots and slots set by mods like Personal Perk Selection — using the full vanilla or TFTV personal perk list.
 [/list]
 
 [h1]TFTV drills[/h1]

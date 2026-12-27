@@ -17,6 +17,7 @@
 [*]Haz clic derecho en una ranura de perk personal obtenida al azar para elegir un sustituto.
 [*]Cada intercambio pasa por la ventana de confirmación del propio juego y muestra el precio exacto en puntos de habilidad antes de cobrarlo.
 [*]Devuelve una ranura a su perk original en cualquier momento: el original queda registrado por campaña en la partida guardada y viaja con ella.
+[*][b]Lista completa de perks personales[/b] (desactivado por defecto, requiere Cambio de perk): abre el intercambio en todas las ranuras personales — incluidas las ranuras fijas de facción/clase de TFTV y las establecidas por mods como Personal Perk Selection — con la lista completa de perks personales (base o TFTV).
 [/list]
 
 [h1]Drills de TFTV[/h1]

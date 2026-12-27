@@ -17,6 +17,7 @@
 [*]Fai clic destro su uno slot di perk personale estratto casualmente per scegliere un sostituto.
 [*]Ogni scambio passa dalla finestra di conferma del gioco e mostra il prezzo esatto in punti abilità prima di addebitarlo.
 [*]Riporta uno slot al perk originale in qualsiasi momento: l'originale viene registrato per campagna nel salvataggio e viaggia con esso.
+[*][b]Pool completo dei perk personali[/b] (disattivato di default, richiede Scambio perk): apre lo scambio su tutti gli slot personali — inclusi gli slot fissi di fazione/classe di TFTV e quelli impostati da mod come Personal Perk Selection — usando l'elenco completo dei perk personali (base o TFTV).
 [/list]
 
 [h1]Drill di TFTV[/h1]
