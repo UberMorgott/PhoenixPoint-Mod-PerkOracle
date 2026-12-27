@@ -546,6 +546,30 @@ namespace Morgott.Oracle
         }
 
         /// <summary>
+        /// Full TFTV personal-perk pool across every entry in <c>BCSettings.PersonalPerks</c> (both random
+        /// and fixed faction/class tables), de-duplicated in deterministic order with no class exclusion
+        /// (<c>RadomSkillExclusionMap</c> is purely a roll-redundancy filter, not a crash guard) and any
+        /// drills excluded. Returns false when the bridge is unavailable.
+        /// </summary>
+        public static bool TryGetTftvFullPersonalPool(out List<TacticalAbilityDef> defs)
+        {
+            defs = null;
+            EnsureInitialized();
+            if (!_available || _perkKeys == null)
+            {
+                return false;
+            }
+
+            defs = PerkPoolResolver.FlattenAndResolveAll(
+                _perkKeys,
+                _randomNamesByKey,
+                _fixedNamesByKey,
+                ResolveAbilityName,
+                isExcludedDef: def => TftvDrillsBridge.IsDrill(def) || TftvDrillsBridge.IsDrillName(def?.name));
+            return true;
+        }
+
+        /// <summary>
         /// Vanilla personal-perk pool: every TacticalAbilityDef tagged for the personal progression
         /// track (global, no class filter). Mirrors AbilityTrack.CreatePersonalAbilityTrack's query.
         /// Used when TFTV is absent. Returns an empty list on any failure.

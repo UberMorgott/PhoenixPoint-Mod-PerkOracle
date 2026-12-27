@@ -76,6 +76,20 @@ namespace Morgott.Oracle
         }
 
         /// <summary>
+        /// Runtime read of the "full personal perk pool" toggle. Defaults to false when the config is
+        /// unavailable. Effective only while <see cref="AllowPerkSwap"/> is also on.
+        /// </summary>
+        public static bool AllowFullPersonalPerkPool
+        {
+            get
+            {
+                OracleMain inst = Instance;
+                OracleConfig cfg = inst != null ? inst.Config : null;
+                return cfg != null && cfg.AllowFullPersonalPerkPool;
+            }
+        }
+
+        /// <summary>
         /// Runtime read of the TFTV-only "ignore drill unlock requirements" toggle. Defaults to false
         /// (TFTV's own gate honoured) when the config is unavailable. Read by <see cref="PerkSwapper"/>.
         /// </summary>

@@ -88,13 +88,14 @@ namespace Morgott.Oracle
             AbilityTrackSource source,
             PerkKind kind,
             bool hasStoreBaseline,
-            bool abilityIsDrill)
+            bool abilityIsDrill,
+            bool allowFullPersonalPool = false)
         {
             if (source != AbilityTrackSource.Personal || kind == PerkKind.Unknown)
             {
                 return false;
             }
-            return kind == PerkKind.Rolled || hasStoreBaseline || abilityIsDrill;
+            return allowFullPersonalPool || kind == PerkKind.Rolled || hasStoreBaseline || abilityIsDrill;
         }
     }
 }

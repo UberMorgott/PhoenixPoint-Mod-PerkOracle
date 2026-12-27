@@ -55,5 +55,75 @@ namespace Morgott.Oracle
 
             return result;
         }
+
+        /// <summary>
+        /// Flatten all personal perk names across <paramref name="perkKeys"/> (both random lists and
+        /// fixed faction/class tables) in deterministic order and resolve them into a de-duplicated def
+        /// list, skipping any def rejected by <paramref name="isExcludedDef"/> (e.g. TFTV drills).
+        /// </summary>
+        public static List<T> FlattenAndResolveAll<T>(
+            IReadOnlyList<string> perkKeys,
+            IReadOnlyDictionary<string, List<string>> randomNamesByKey,
+            IReadOnlyDictionary<string, Dictionary<string, Dictionary<string, string>>> fixedNamesByKey,
+            Func<string, T> resolve,
+            Func<T, bool> isExcludedDef = null)
+        {
+            var result = new List<T>();
+            if (perkKeys == null || resolve == null)
+            {
+                return result;
+            }
+
+            var rawNames = new List<string>();
+            for (int i = 0; i < perkKeys.Count; i++)
+            {
+                string key = perkKeys[i];
+                if (string.IsNullOrEmpty(key))
+                {
+                    continue;
+                }
+                if (randomNamesByKey != null && randomNamesByKey.TryGetValue(key, out List<string> rng) && rng != null)
+                {
+                    rawNames.AddRange(rng);
+                }
+                if (fixedNamesByKey != null
+                    && fixedNamesByKey.TryGetValue(key, out Dictionary<string, Dictionary<string, string>> byFaction)
+                    && byFaction != null)
+                {
+                    var factions = new List<string>(byFaction.Keys);
+                    factions.Sort(StringComparer.Ordinal);
+                    for (int f = 0; f < factions.Count; f++)
+                    {
+                        Dictionary<string, string> byClass = byFaction[factions[f]];
+                        if (byClass == null)
+                        {
+                            continue;
+                        }
+                        var classes = new List<string>(byClass.Keys);
+                        classes.Sort(StringComparer.Ordinal);
+                        for (int c = 0; c < classes.Count; c++)
+                        {
+                            rawNames.Add(byClass[classes[c]]);
+                        }
+                    }
+                }
+            }
+
+            List<T> resolved = OrderAndResolve(rawNames, className: null, isExcluded: null, resolve: resolve);
+            var seenDefs = new HashSet<T>();
+            for (int i = 0; i < resolved.Count; i++)
+            {
+                T def = resolved[i];
+                if (isExcludedDef != null && isExcludedDef(def))
+                {
+                    continue;
+                }
+                if (seenDefs.Add(def))
+                {
+                    result.Add(def);
+                }
+            }
+            return result;
+        }
     }
 }

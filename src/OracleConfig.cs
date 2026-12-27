@@ -109,6 +109,13 @@ namespace Morgott.Oracle
         /// </summary>
         public int PerkSwapSkillPointCost = 50;
 
+        /// <summary>
+        /// When true (requires <see cref="AllowPerkSwap"/>), expands the Perk Swap candidate pool to the
+        /// full vanilla/TFTV personal perk list and opens swap on all personal slots (including fixed TFTV
+        /// faction/class slots and slots set by mods like Personal Perk Selection). Default OFF.
+        /// </summary>
+        public bool AllowFullPersonalPerkPool = false;
+
         // --- Perk swap: TFTV drills (no effect without TFTV) --------------------------------------
 
         /// <summary>
@@ -216,6 +223,13 @@ namespace Morgott.Oracle
                     field.GetDescription = () => Loc.Get(
                         "ORACLE_PerkSwapSkillPointCost_DESCRIPTION",
                         "How many skill points a normal perk swap costs when \"Swap Costs Skill Points\" is on. Set to 0 for free normal perk swaps (TFTV drill swaps still use TFTV's own drill cost while costs are on).");
+                }
+                else if (field.ID == nameof(AllowFullPersonalPerkPool))
+                {
+                    field.GetText = () => Loc.Get("ORACLE_AllowFullPersonalPerkPool", "Full Personal Perk Pool");
+                    field.GetDescription = () => Loc.Get(
+                        "ORACLE_AllowFullPersonalPerkPool_DESCRIPTION",
+                        "Requires \"Perk Swap\". Expands the swap pool to every personal perk (vanilla or TFTV) and allows swapping any personal slot, including fixed TFTV faction/class slots and slots set by mods such as Personal Perk Selection.");
                 }
                 else if (field.ID == nameof(IgnoreDrillRequirements))
                 {

@@ -21,6 +21,8 @@ namespace Morgott.Oracle
         private static readonly Dictionary<string, List<TacticalAbilityDef>> Cache =
             new Dictionary<string, List<TacticalAbilityDef>>();
 
+        private static List<TacticalAbilityDef> _fullPersonalPoolCache;
+
         /// <summary>
         /// Candidate perks for the rolled slot at <paramref name="level0"/> for a soldier of
         /// <paramref name="className"/> (null disables the class filter). Never null; empty on a miss.
@@ -36,6 +38,35 @@ namespace Morgott.Oracle
 
             List<TacticalAbilityDef> resolved = ResolveForSlotUncached(level0, className);
             Cache[key] = resolved;
+            return resolved;
+        }
+
+        /// <summary>
+        /// Full personal-perk pool for Perk Swap when <c>AllowFullPersonalPerkPool</c> is on: TFTV's
+        /// full <c>PersonalPerks</c> set when TFTV is active (empty on miss, never falling back to the
+        /// vanilla tag query), or the vanilla personal pool when TFTV is absent. Memoized once.
+        /// </summary>
+        public static List<TacticalAbilityDef> ResolveFullPersonalPool()
+        {
+            if (_fullPersonalPoolCache != null)
+            {
+                return _fullPersonalPoolCache;
+            }
+
+            List<TacticalAbilityDef> resolved;
+            if (TftvConfigBridge.Available)
+            {
+                resolved = TftvConfigBridge.TryGetTftvFullPersonalPool(out List<TacticalAbilityDef> tftvDefs)
+                           && tftvDefs != null
+                    ? tftvDefs
+                    : new List<TacticalAbilityDef>();
+            }
+            else
+            {
+                resolved = TftvConfigBridge.GetVanillaPersonalPool();
+            }
+
+            _fullPersonalPoolCache = resolved;
             return resolved;
         }
 

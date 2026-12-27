@@ -82,8 +82,10 @@ namespace Morgott.Oracle
                 // Drills and the stored (or retroactively recovered fixed-slot) original are appended
                 // HERE, on a private copy, for this one wiki.
                 TacticalAbilityDef originalDef = ResolveStoredOriginal(character, cell.TrackSlot, level0, className);
-                List<TacticalAbilityDef> defs = AppendExtraCandidates(
-                    PerkWikiPool.ResolveForSlot(level0, className), character, originalDef);
+                List<TacticalAbilityDef> basePool = (OracleMain.AllowPerkSwap && OracleMain.AllowFullPersonalPerkPool)
+                    ? PerkWikiPool.ResolveFullPersonalPool()
+                    : PerkWikiPool.ResolveForSlot(level0, className);
+                List<TacticalAbilityDef> defs = AppendExtraCandidates(basePool, character, originalDef);
                 if (defs == null || defs.Count == 0)
                 {
                     OracleLog.Debug("[Oracle] perk wiki: empty pool for level0=" + level0
@@ -202,13 +204,20 @@ namespace Morgott.Oracle
                 {
                     return null;
                 }
+                int characterId = (int)character.Id;
                 string trackKey = PerkSwapper.TrackKey(slot);
-                OriginalPerkStore.ObserveSlot((int)character.Id, level0, trackKey, slot.Ability.name);
+                bool isTftvFixedSlot = TftvConfigBridge.Available && !TftvConfigBridge.IsSlotRandom(level0);
+                // Don't baseline an untouched TFTV fixed slot on mere peek (when Full Personal Perk Pool opens
+                // it): an actual swap in PerkSwapper.TrySwap records the original via RecordSwap, while a
+                // peek-only visit leaves OriginalPerkStore clean if the toggle is later turned off.
+                if (!isTftvFixedSlot || OriginalPerkStore.HasBaseline(characterId, level0, trackKey))
+                {
+                    OriginalPerkStore.ObserveSlot(characterId, level0, trackKey, slot.Ability.name);
+                }
                 string originalName = OriginalPerkStore.GetOriginalDefName(
-                    (int)character.Id, level0, trackKey, slot.Ability.name);
+                    characterId, level0, trackKey, slot.Ability.name);
 
-                bool allowFixedRecovery = TftvConfigBridge.Available
-                    && !TftvConfigBridge.IsSlotRandom(level0)
+                bool allowFixedRecovery = isTftvFixedSlot
                     && TftvConfigBridge.CanRecoverTftvFixedSlot(character);
 
                 return PerkSwapDecision.ResolveOriginalOrFixedFallback(
@@ -306,6 +315,12 @@ namespace Morgott.Oracle
             {
                 return false;
             }
+            // Mutoids use MutoidAbilityTrackContainerElement + a non-standard progression: never a swap target.
+            if ((UnityEngine.Object)(object)((Component)cell).GetComponentInParent<MutoidAbilityTrackContainerElement>()
+                != (UnityEngine.Object)null)
+            {
+                return false;
+            }
             level0 = GetLevel0(cell);
             if (level0 < 0)
             {
@@ -330,7 +345,8 @@ namespace Morgott.Oracle
                 AbilityTrackSource.Personal,
                 kind,
                 HasStoreBaseline(character, cell.TrackSlot, level0),
-                TftvDrillsBridge.IsDrill(cell.AbilityDef));
+                TftvDrillsBridge.IsDrill(cell.AbilityDef),
+                allowFullPersonalPool: OracleMain.AllowPerkSwap && OracleMain.AllowFullPersonalPerkPool);
         }
 
         /// <summary>

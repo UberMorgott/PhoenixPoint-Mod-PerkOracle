@@ -213,5 +213,31 @@ namespace Morgott.Oracle.Tests
                 AbilityTrackSource.Personal, PerkKind.Rolled,
                 hasStoreBaseline: false, abilityIsDrill: false));
         }
+
+        [Fact]
+        public void SwapEligible_FullPersonalPool_EnablesUntouchedFixedPersonalCell()
+        {
+            Assert.False(PerkClassification.IsSwapEligible(
+                AbilityTrackSource.Personal, PerkKind.Fixed,
+                hasStoreBaseline: false, abilityIsDrill: false));
+            Assert.True(PerkClassification.IsSwapEligible(
+                AbilityTrackSource.Personal, PerkKind.Fixed,
+                hasStoreBaseline: false, abilityIsDrill: false,
+                allowFullPersonalPool: true));
+        }
+
+        [Theory]
+        // Full personal pool must NEVER open class rows or empty cells.
+        [InlineData(AbilityTrackSource.PrimaryClass, PerkKind.Fixed)]
+        [InlineData(AbilityTrackSource.SecondaryClass, PerkKind.Fixed)]
+        [InlineData(AbilityTrackSource.Personal, PerkKind.Unknown)]
+        public void SwapEligible_FullPersonalPool_StillDeniesClassRowsAndEmpty(
+            AbilityTrackSource source, PerkKind kind)
+        {
+            Assert.False(PerkClassification.IsSwapEligible(
+                source, kind,
+                hasStoreBaseline: false, abilityIsDrill: false,
+                allowFullPersonalPool: true));
+        }
     }
 }

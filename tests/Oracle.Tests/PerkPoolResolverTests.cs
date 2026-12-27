@@ -100,5 +100,73 @@ namespace Morgott.Oracle.Tests
             var result = PerkPoolResolver.OrderAndResolve(raw, "Assault", null, Resolve);
             Assert.Equal(2, result.Count);
         }
+
+        [Fact]
+        public void FlattenAndResolveAll_FlattensDedupesDeterministicallyAndExcludesDrills()
+        {
+            var perkKeys = new[] { "Background", "Proficiency", "Class 1", "Faction 1" };
+            var randomByKey = new Dictionary<string, List<string>>
+            {
+                ["Background"] = new List<string> { "SURVIVOR", "NURSE", "MISSING_PERK" },
+                ["Proficiency"] = new List<string> { "HANDGUN PROFICIENCY", "SURVIVOR", "FAKE_DRILL" },
+            };
+            var fixedByKey = new Dictionary<string, Dictionary<string, Dictionary<string, string>>>
+            {
+                ["Class 1"] = new Dictionary<string, Dictionary<string, string>>
+                {
+                    ["All Factions"] = new Dictionary<string, string>
+                    {
+                        ["Sniper"] = "GUNSLINGER",
+                        ["Assault"] = "QUARTERBACK",
+                    },
+                },
+                ["Faction 1"] = new Dictionary<string, Dictionary<string, string>>
+                {
+                    ["Phoenix"] = new Dictionary<string, string>
+                    {
+                        ["Assault"] = "DIE HARD",
+                        ["Heavy"] = "DIE HARD",
+                    },
+                    ["Anu"] = new Dictionary<string, string>
+                    {
+                        ["Priest"] = "BREATHE MIST",
+                        ["Assault"] = "ALIAS_TO_SURVIVOR",
+                    },
+                },
+            };
+
+            string ResolveWithAlias(string name) =>
+                name == "ALIAS_TO_SURVIVOR" ? "DEF:SURVIVOR" : Resolve(name);
+
+            var result = PerkPoolResolver.FlattenAndResolveAll(
+                perkKeys,
+                randomByKey,
+                fixedByKey,
+                ResolveWithAlias,
+                isExcludedDef: def => def == "DEF:FAKE_DRILL");
+
+            // Background (in list order) -> Proficiency (dedup SURVIVOR, exclude FAKE_DRILL) ->
+            // Class 1 (sorted classes: Assault, Sniper) -> Faction 1 (sorted factions: Anu then Phoenix;
+            // ALIAS_TO_SURVIVOR deduped by resolved def; DIE HARD deduped by name).
+            Assert.Equal(
+                new[]
+                {
+                    "DEF:SURVIVOR",
+                    "DEF:NURSE",
+                    "DEF:HANDGUN PROFICIENCY",
+                    "DEF:QUARTERBACK",
+                    "DEF:GUNSLINGER",
+                    "DEF:BREATHE MIST",
+                    "DEF:DIE HARD",
+                },
+                result);
+        }
+
+        [Fact]
+        public void FlattenAndResolveAll_NullInputs_ReturnsEmpty()
+        {
+            Assert.Empty(PerkPoolResolver.FlattenAndResolveAll<string>(null, null, null, Resolve));
+            Assert.Empty(PerkPoolResolver.FlattenAndResolveAll<string>(new[] { "Background" }, null, null, null));
+        }
     }
 }
